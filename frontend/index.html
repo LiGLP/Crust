@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crust</title>
+<link rel="icon" href="crust.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="ui.css">
+</head>
+<body data-view="newtab">
+
+<!-- Tab-Leiste -->
+<div class="tabstrip" id="tabstrip" data-tauri-drag-region>
+  <div class="tabs" id="tabs"></div>
+  <button class="newtab-btn" id="btnNewTab" aria-label="Neuer Tab"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <div class="drag" data-tauri-drag-region></div>
+  <div class="winctl" id="winctl" hidden>
+    <button id="wMin" aria-label="Minimieren"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
+    <button id="wMax" aria-label="Maximieren"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9"/></svg></button>
+    <button id="wClose" class="close" aria-label="Schließen"><svg viewBox="0 0 12 12"><path d="M1 1l10 10M11 1L1 11"/></svg></button>
+  </div>
+</div>
+
+<!-- Navigationsleiste -->
+<header class="navbar" id="navbar">
+  <div class="nav-btns">
+    <button class="icon-btn" id="btnBack" disabled aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="icon-btn" id="btnFwd" disabled aria-label="Vor"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button class="icon-btn" id="btnReload" aria-label="Neu laden"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
+  </div>
+
+  <button class="icon-btn" aria-label="Lesezeichen"><svg viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></svg></button>
+
+  <form class="urlbar" id="urlForm" autocomplete="off">
+    <span class="chip" id="urlChip" hidden>Crust</span>
+    <svg class="ico" id="urlSearchIco" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+    <input id="urlInput" type="text" placeholder="Mit Crust suchen oder eine URL eingeben" spellcheck="false">
+
+    <!-- Crust Shield: grau ohne Website, weiß auf einer Website -->
+    <button type="button" class="shield" id="shieldBtn" data-popup="pShield" aria-label="Crust Shields">
+      <span class="crab"></span>
+      <span class="badge" id="shieldBadge">0</span>
+    </button>
+  </form>
+
+  <div class="nav-right">
+    <button class="icon-btn" data-popup="pExt" aria-label="Erweiterungen"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h4v3a2 2 0 1 0 0 4h-4zM13 11h4v4h-3a2 2 0 1 0-4 0H6v-4h3"/></svg></button>
+    <button class="icon-btn" data-popup="pDl" aria-label="Downloads"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
+    <button class="icon-btn" id="btnSide" aria-label="Seitenleiste"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM14 5v14"/></svg></button>
+    <button class="icon-btn" data-toast="Wallet" aria-label="Wallet"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h15a1 1 0 0 1 1 1v10H5a1 1 0 0 1-1-1zM4 7l12-3v3M16 13h2"/></svg></button>
+    <button class="icon-btn" id="btnTorPill" hidden><span class="torpill">Tor</span></button>
+    <button class="icon-btn" data-popup="pMenu" aria-label="Menü"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+</header>
+
+<div class="body-row">
+<main class="stage" id="stage">
+
+  <!-- ========== Neuer Tab ========== -->
+  <section class="view newtab" id="v-newtab">
+    <div class="bg" id="bg"></div>
+    <div class="shade"></div>
+
+    <nav class="shortcuts" id="shortcuts">
+      <a class="tile" href="#"><span class="tile-ico" style="background:#c0392b"><b>L</b></span><span>LiGLP Studi…</span></a>
+      <a class="tile" href="#"><span class="tile-ico" style="background:#d4572f"><svg viewBox="0 0 24 24" fill="none" stroke="#ff9b7a" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg></span><span>Claude</span></a>
+      <a class="tile" href="#"><span class="tile-ico" style="background:#e5242b"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="4" fill="#fff"/><path d="M10.2 9.5l4.6 2.5-4.6 2.5z" fill="#e5242b"/></svg></span><span>YouTube</span></a>
+      <a class="tile" href="#"><span class="tile-ico" style="background:#f6821f"><svg viewBox="0 0 24 24" fill="#fff"><path d="M7 17h11a3 3 0 0 0 .4-6A5 5 0 0 0 8.8 9.6 3.8 3.8 0 0 0 7 17z"/></svg></span><span>Cloudflare</span></a>
+      <a class="tile" href="#"><span class="tile-ico" style="background:#ff5500"><svg viewBox="0 0 24 24" fill="#fff"><path d="M3 15h1v3H3zM5.5 12h1v6h-1zM8 10h1v8H8zM10.5 9h1v9h-1zM13 8.5c3-1.5 6 .5 6 3 1.7 0 3 1 3 2.7S20.700 17 19 17h-6z"/></svg></span><span>Discover th…</span></a>
+      <a class="tile" href="#"><span class="tile-ico" style="background:#4455c9"><b>L</b></span><span>LiGLP Studi…</span></a>
+      <a class="tile" href="#"><span class="tile-ico" style="background:#5865f2"><svg viewBox="0 0 24 24" fill="#fff"><path d="M18.5 6.5A14 14 0 0 0 15 5.400l-.5 1a12 12 0 0 0-5 0l-.5-1a14 14 0 0 0-3.500 1.100C3.300 9.800 2.700 13 3 16.200a14 14 0 0 0 4.300 2.200l1-1.500a9 9 0 0 1-1.500-.7l.4-.3a10 10 0 0 0 8.600 0l.4.300a9 9 0 0 1-1.500.7l1 1.500a14 14 0 0 0 4.300-2.200c.4-3.700-.6-6.900-2.500-9.700zM9.300 14.200c-.8 0-1.400-.7-1.400-1.600s.6-1.600 1.400-1.600 1.400.7 1.400 1.600-.6 1.600-1.400 1.600zm5.400 0c-.8 0-1.400-.7-1.400-1.600s.6-1.600 1.400-1.600 1.400.7 1.400 1.600-.6 1.600-1.400 1.600z"/></svg></span><span>Discord</span></a>
+    </nav>
+    <div class="dots" id="dots"><i class="on"></i><i></i></div>
+
+    <form class="search" id="searchForm" autocomplete="off">
+      <img class="logo" src="crust.png" alt="Crust">
+      <input id="searchInput" type="text" placeholder="Frag alles, finde alles…" spellcheck="false">
+      <button type="submit" class="go" aria-label="Suchen"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></svg></button>
+    </form>
+
+    <div class="credit" id="credit">Foto von Jonakoh</div>
+
+    <section class="stats" id="stats">
+      <h3>STATISTIKEN</h3>
+      <div class="stat-row">
+        <div><strong class="orange" data-count="84014" data-dec="0">0</strong><small>Tracker &amp; Werbung blockiert</small></div>
+        <div><strong data-count="1.22" data-dec="2">0</strong><em>GB</em><small>Bandbreite gespart</small></div>
+        <div><strong data-count="1.2" data-dec="1">0</strong><em>Stunden</em><small>Zeit gespart</small></div>
+      </div>
+    </section>
+  </section>
+
+  <!-- ========== Simulierte Website ========== -->
+  <section class="view site" id="v-site">
+    <div class="site-inner" id="siteInner">
+      <div class="site-hero">
+        <div class="site-fav" id="siteFav">C</div>
+        <h1 id="siteHost">example.com</h1>
+        <p id="siteSub">Simulierte Webseite · hier würde der Inhalt stehen</p>
+      </div>
+      <div class="site-cards">
+        <div class="card-s"></div><div class="card-s"></div><div class="card-s"></div>
+      </div>
+      <p class="site-note">Crust Shields hat auf dieser Seite <b id="siteBlocked">0</b> Tracker, Anzeigen und mehr blockiert.</p>
+    </div>
+  </section>
+
+  <!-- ========== Einstellungen ========== -->
+  <section class="view settings" id="v-settings">
+    <aside class="set-side">
+      <div class="set-title"><img src="crust.png" alt=""><h1>Einstellungen</h1></div>
+      <nav id="setNav"></nav>
+      <div class="set-about"><img src="crust.png" alt=""><div><b>Über Crust</b><small>v 1.0.0</small></div></div>
+    </aside>
+    <div class="set-main">
+      <div class="set-search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input type="text" placeholder="In den Einstellungen suchen"></div>
+      <div class="set-content" id="setContent"></div>
+    </div>
+  </section>
+
+  <!-- ========== Privates Fenster (Tor) ========== -->
+  <section class="view private" id="v-private">
+    <div class="tor-status" id="torStatus">
+      <svg class="spin" viewBox="0 0 40 40"><circle cx="20" cy="20" r="14"/></svg>
+      <div><b id="torTitle">Tor-Dienst wird initialisiert 0%</b><small id="torSub">Loading networkstatus consensus</small></div>
+      <i class="bar" id="torBar"></i>
+    </div>
+    <div class="private-center">
+      <div class="private-title"><img src="crust.png" alt=""><h1 id="privTitle">Tor-Fenster</h1></div>
+      <form class="private-search" id="privForm" autocomplete="off">
+        <input id="privInput" type="text" placeholder="Das Internet privat durchsuchen" spellcheck="false">
+        <button type="submit" aria-label="Suchen"><svg class="ic" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </form>
+    </div>
+    <button class="priv-close" id="privClose" aria-label="Privates Fenster schließen">Privates Fenster schließen ✕</button>
+  </section>
+
+</main>
+<aside class="sidepanel" id="sidepanel"><h4>Seitenleiste</h4><p>Lesezeichen, Leseliste und mehr erscheinen hier.</p></aside>
+</div>
+
+<!-- ========== Popups ========== -->
+<div class="popups" id="popups">
+
+  <!-- Erweiterungen -->
+  <div class="popup" id="pExt" style="width:320px">
+    <div class="p-head"><h3>Erweiterungen</h3><button class="p-x" data-close>✕</button></div>
+    <div class="p-sec"><b>Kein Zugriff erforderlich</b><p>Diese Erweiterungen funktionieren, ohne Daten dieser Website abzurufen oder zu verändern.</p></div>
+    <ul class="ext-list">
+      <li><span class="ext-ico" style="color:#ff6a3d"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg></span><span class="ext-name">Claude</span><button class="pin"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7M4 4l16 16"/></svg></button><button class="dots3">⋮</button></li>
+      <li><span class="ext-ico" style="color:#aaa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="10" r="2.500"/><path d="M7.500 17c1.500-3 7.500-3 9 0"/></svg></span><span class="ext-name dim">InsensitiveX</span><button class="pin"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7M4 4l16 16"/></svg></button><button class="dots3">⋮</button></li>
+      <li><span class="ext-ico" style="color:#ff5a5a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M9 9h6M12 9v6"/></svg></span><span class="ext-name">Screenshot in Text</span><button class="pin"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7M4 4l16 16"/></svg></button><button class="dots3">⋮</button></li>
+    </ul>
+    <button class="p-foot" data-toast="Erweiterungen verwalten"><svg class="ic" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2 2M16.400 16.400l2 2M18.400 5.600l-2 2M7.600 16.400l-2 2"/></svg>Erweiterungen verwalten</button>
+  </div>
+
+  <!-- Crust Shields -->
+  <div class="popup" id="pShield" style="width:370px">
+    <div class="sh-top">
+      <span class="sh-ico"><span class="crab"></span></span>
+      <div class="sh-host"><b id="shHost">Keine Website</b><span id="shState">Öffne eine Website, um Shields zu nutzen.</span></div>
+      <label class="switch" id="shSwitchWrap"><input type="checkbox" id="shSwitch" checked><i></i></label>
+    </div>
+    <div class="sh-count"><b id="shCount">0</b> Tracker, Anzeigen und mehr blockiert</div>
+    <button class="sh-adv" id="shAdv"><svg class="ic" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2 2M16.400 16.400l2 2M18.400 5.600l-2 2M7.600 16.400l-2 2"/></svg><span>Erweiterte Optionen</span><svg class="ic chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div class="sh-adv-body" id="shAdvBody">
+      <div class="row"><span>Tracker &amp; Anzeigen blockieren</span><em>Standard</em></div>
+      <div class="row"><span>Cookies blockieren</span><em>Drittanbieter</em></div>
+      <div class="row"><span>Fingerprinting blockieren</span><em>An</em></div>
+    </div>
+    <p class="sh-foot">Falls diese Site nicht zu funktionieren scheint, versuche es, wenn Shields aus ist.<br>Dies kann den Datenschutz von Crust reduzieren. <a href="#" id="shMore">Weitere Informationen</a></p>
+  </div>
+
+  <!-- Downloads -->
+  <div class="popup" id="pDl" style="width:330px">
+    <div class="p-head"><h3>Aktueller Downloadverlauf</h3><button class="p-x round" data-close>✕</button></div>
+    <ul class="dl-list">
+      <li><i class="f img"></i><div><b>crustlogo.png</b><small>1.485 KB • vor 2 Minuten</small></div></li>
+      <li><i class="f crust"></i><div><b>crust-logo-sans-text.webp</b><small>26,8 KB • vor 6 Minuten</small></div></li>
+      <li><i class="f jpg"></i><div><b>jonakoh-_-A5nZJ39zyzA-unsplash.jpg</b><small>2,0 MB • vor 10 Minuten</small></div></li>
+      <li><i class="f zip"></i><div><b>m1151-hmmwv-lras3.zip</b><small>43,5 MB • vor 10 Stunden</small></div></li>
+      <li><i class="f img"></i><div><b>btf_logo_tuer.png</b><small>82,2 KB • vor 10 Stunden</small></div></li>
+      <li><i class="f img"></i><div><b>btf_schriftzug_seite.png</b><small>39,1 KB • vor 10 Stunden</small></div></li>
+      <li><i class="f img"></i><div><b>btf_nummern.png</b><small>35,8 KB • vor 10 Stunden</small></div></li>
+      <li><i class="f img"></i><div><b>btf_dachnummer.png</b><small>63,3 KB • vor 10 Stunden</small></div></li>
+    </ul>
+    <button class="p-foot between" data-toast="Downloadverlauf">Vollständiger Downloadverlauf<svg class="ic" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg></button>
+  </div>
+
+  <!-- Hauptmenü -->
+  <div class="popup menu" id="pMenu" style="width:390px"></div>
+  <div class="popup submenu" id="pSub"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="script.js"></script>
+</body>
+</html>

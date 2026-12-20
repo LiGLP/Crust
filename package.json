@@ -1,0 +1,14 @@
+{
+  "name": "crust",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Crust – Browser-UI (noch ohne Backend)",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}
