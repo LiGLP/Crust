@@ -55,7 +55,7 @@ function hostOf(v) {
     return v.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0].toLowerCase();
   return null;
 }
-function blockedFor(host) { if (REAL) return 0; let h = 0; for (const c of host) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 3 + (h % 12); }
+function blockedFor(host) { if (REAL) { const sh = active && active.shield; return sh && sh.host === host ? sh.total : 0; } let h = 0; for (const c of host) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 3 + (h % 12); }
 
 function render(state) {
   const prev = body.dataset.view;
@@ -104,7 +104,7 @@ $('#urlInput').addEventListener('focus', e => e.target.select());
 /* ---------- Crust Shield-Icon ---------- */
 function updateShield(state, prev) {
   const sh = $('#shieldBtn'), on = state.view === 'site';
-  const enabled = on ? shields[state.host] !== false : false;
+  const enabled = on ? (REAL ? !(active && active.shield && active.shield.host === state.host && active.shield.enabled === false) : shields[state.host] !== false) : false;
   sh.classList.toggle('on', on && enabled); sh.classList.toggle('off', on && !enabled);
   const badge = $('#shieldBadge'); badge.textContent = on ? blockedFor(state.host) : 0;
   badge.style.display = shieldsGlobal.count && on && blockedFor(state.host) > 0 ? '' : 'none';
@@ -131,15 +131,56 @@ document.addEventListener('mousedown', e => { if (!e.target.closest('.popup') &&
 function fillShield() {
   const st = hist[hi], site = st.view === 'site';
   $('#shHost').textContent = site ? st.host : 'Keine Website';
-  if (REAL && site) { $('#shState').textContent = 'Blockierung ist noch nicht aktiv (folgt mit dem Backend).'; } else $('#shState').innerHTML = site ? (shields[st.host] === false ? 'Shields ist <b>deaktiviert</b>.' : 'Für diese Website ist Shields <b>aktiviert</b>.') : 'Öffne eine Website, um Shields zu nutzen.';
+  if (REAL) { fillShieldReal(st, site); return; }
+  $('#shState').innerHTML = site ? (shields[st.host] === false ? 'Shields ist <b>deaktiviert</b>.' : 'Für diese Website ist Shields <b>aktiviert</b>.') : 'Öffne eine Website, um Shields zu nutzen.';
   const sw = $('#shSwitch'); sw.disabled = !site; sw.checked = site ? shields[st.host] !== false : false;
   $('#shCount').textContent = site && shields[st.host] !== false ? blockedFor(st.host) : 0;
 }
 $('#shSwitch').addEventListener('change', e => {
   const st = hist[hi]; if (st.view !== 'site') return;
+  if (REAL) { shieldPatch({ enabled: e.target.checked }); const b = $('#shieldBtn'); b.classList.remove('snap'); void b.offsetWidth; b.classList.add('snap'); return; }
   shields[st.host] = e.target.checked; updateShield(st, 'site'); fillShield();
   const sh = $('#shieldBtn'); sh.classList.remove('snap'); void sh.offsetWidth; sh.classList.add('snap');
 });
+/* Echte Shields (Rust): Werte holen, anzeigen, aendern */
+const escHtml = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const SH_SELECTS = [['shAds', 'ads'], ['shCookies', 'cookies'], ['shFp', 'fingerprint'], ['shHttps', 'https']];
+let shInfo = null, shieldsCfg = { ads: 1, cookies: 0, https: 1, fingerprint: 1 };
+function paintShield(info, st) {
+  shInfo = info; const s = info.settings;
+  $('#shState').innerHTML = !info.ready ? 'Filterlisten werden geladen…' : s.enabled ? 'Für diese Website ist Shields <b>aktiviert</b>.' : 'Shields ist <b>deaktiviert</b>.';
+  const sw = $('#shSwitch'); sw.disabled = false; sw.checked = s.enabled;
+  $('#shCount').textContent = s.enabled ? info.stats.total : 0;
+  SH_SELECTS.forEach(([id, key]) => { const el = $('#' + id); el.value = String(s[key]); el.disabled = !s.enabled; });
+  const extra = [];
+  if (info.stats.upgrades.length) extra.push(`<li><b>Auf HTTPS hochgestuft</b><span>${info.stats.upgrades.length}</span></li>`);
+  if (info.stats.cookies) extra.push(`<li><b>Cookies aus Anfragen entfernt</b><span>${info.stats.cookies}</span></li>`);
+  $('#shList').innerHTML = extra.join('') + info.stats.blocked.map(b => `<li><b>${escHtml(b.host)}</b><span>${b.count}</span></li>`).join('');
+}
+async function fillShieldReal(st, site) {
+  if (!site || !active) {
+    $('#shState').textContent = 'Öffne eine Website, um Shields zu nutzen.'; $('#shCount').textContent = '0'; $('#shList').innerHTML = '';
+    const sw = $('#shSwitch'); sw.checked = false; sw.disabled = true; SH_SELECTS.forEach(([id]) => { $('#' + id).disabled = true; });
+    return;
+  }
+  try { paintShield(await invoke('shields_get', { host: st.host, tab: active.id }), st); } catch (e) { toast('Shields: ' + e, true); }
+}
+async function shieldPatch(patch) {
+  const st = hist[hi]; if (!REAL || st.view !== 'site' || !active) return;
+  try {
+    const info = await invoke('shields_site', { host: st.host, tab: active.id, patch });
+    active.shield = info.stats; setLoading(active, true);      // die Seite wird mit den neuen Regeln neu geladen
+    paintShield(info, st); updateShield(st, st.view);
+  } catch (e) { toast('Shields: ' + e, true); }
+}
+SH_SELECTS.forEach(([id, key]) => $('#' + id).addEventListener('change', e => shieldPatch({ [key]: +e.target.value })));
+function onShieldEvent(p) {
+  const t = tabs.find(x => x.id === p.id); if (!t) return; t.shield = p;
+  if (t !== active) return;
+  const st = hist[hi]; updateShield(st, st.view);
+  if ($('#pShield').classList.contains('open') && shInfo && st.view === 'site') { shInfo.stats = p; paintShield(shInfo, st); }
+}
+const setGlobal = patch => invoke('shields_global', { patch }).then(i => { shieldsCfg = i.global; }).catch(e => toast('Shields: ' + e, true));
 $('#shAdv').onclick = () => { $('#shAdv').classList.toggle('open'); $('#shAdvBody').classList.toggle('open'); };
 $('#shMore').onclick = e => { e.preventDefault(); go({ view: 'settings', page: 'schutz' }); };
 
@@ -243,6 +284,7 @@ $('#setNav').addEventListener('click', e => { const b = e.target.closest('[data-
 
 const tog = (id, label, desc, on = true) => `<div class="s-row"><div>${label}${desc ? `<small>${desc}</small>` : ''}</div><label class="switch"><input type="checkbox" data-t="${id}" ${on ? 'checked' : ''}><i></i></label></div>`;
 const sel = (label, v) => `<div class="s-row"><div>${label}</div><div class="s-select">${v}${ic('chev').replace('<svg class="ic "', '<svg style="width:14px;transform:rotate(90deg)" class="ic"')}</div></div>`;
+const gsel = (label, key, opts) => `<div class="s-row"><div>${label}</div><select class="s-native" data-g="${key}">${opts.map(o => `<option value="${o[0]}" ${shieldsCfg[key] === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>`;
 const toggleState = { count: true, js: false, fp: true, cookies: true, forget: false, contact: true, fb: true, tw: true };
 let startMode = 'last', ntShows = 'Instrumententafel';
 const PAGES = {
@@ -260,10 +302,10 @@ const PAGES = {
     <h2>Schutz</h2>
     <div class="s-card"><div class="s-desc"><b style="font-size:14px">Werbung und Tracker blockieren</b><p style="margin-top:10px">Dies sind die Standardeinstellungen für den Schutz. Sie gelten für alle Websites, sofern Sie nicht im Schutz-Menü auf einer bestimmten Website Änderungen vornehmen. Wenn Sie die folgenden Einstellungen ändern, hat dies keine Auswirkung auf die Einstellungen die Sie auf bestimmten Websites bereits gemacht haben</p><p>Dadurch werden die meisten Anzeigen auf Websites blockiert.</p></div>
       ${tog('count', 'Zahl der blockierten Elemente auf dem Schutz-Icon anzeigen', '', toggleState.count)}
-      ${sel('Tracker &amp; Anzeigenblockierung', 'Standard')}
+      ${REAL ? gsel('Tracker &amp; Anzeigenblockierung', 'ads', [[1, 'Standard'], [0, 'Aggressiv'], [2, 'Alle erlauben']]) : sel('Tracker &amp; Anzeigenblockierung', 'Standard')}
       ${tog('js', 'JavaScript blockieren', '', toggleState.js)}
       ${tog('fp', 'Fingerprinting blockieren', '', toggleState.fp)}
-      ${sel('Cookies blockieren', 'Drittanbieter-Cookies blockieren')}
+      ${REAL ? gsel('Cookies blockieren', 'cookies', [[0, 'Drittanbieter-Cookies blockieren'], [1, 'Alle Cookies blockieren'], [2, 'Alle Cookies erlauben']]) + gsel('HTTPS-Upgrade', 'https', [[1, 'Standard'], [0, 'Strikt'], [2, 'Aus']]) : sel('Cookies blockieren', 'Drittanbieter-Cookies blockieren')}
       ${tog('forget', 'Vergiss mich, wenn ich diese Seite schließe', 'Löscht Cookies und andere Seitendaten, wenn Sie eine Seite schließen', toggleState.forget)}
       ${tog('contact', 'Kontaktinformationen für zukünftige Meldungen von defekten Websites speichern', 'Wenn du Kontaktinformationen angibst, werden diese für zukünftige Meldungen gespeichert.', toggleState.contact)}
       <div class="s-row click" data-toast="Inhaltsfilterung"><div>Inhaltsfilterung<small>Aktivieren Sie benutzerdefinierte Filter, die regionale und sprachspezifische Tracker und Belästigungen blockieren.</small></div>${ic('chev', 'go')}</div></div>
@@ -277,7 +319,9 @@ function renderSettings(page) {
   c.style.zoom = zoom / 100;
 }
 $('#setContent').addEventListener('change', e => {
+  const g = e.target.dataset.g; if (g) { if (REAL) setGlobal({ [g]: +e.target.value }); return; }
   const t = e.target.dataset.t; if (!t) return; toggleState[t] = e.target.checked;
+  if (t === 'fp' && REAL) setGlobal({ fingerprint: e.target.checked ? 1 : 2 });
   if (t === 'count') { shieldsGlobal.count = e.target.checked; updateShield(hist[hi], hist[hi].view); }
 });
 $('#setContent').addEventListener('click', e => {
@@ -420,6 +464,9 @@ function onTabEvent(p) {
 }
 if (REAL) {
   TAURI.event.listen('tab-event', e => onTabEvent(e.payload));
+  TAURI.event.listen('shield-event', e => onShieldEvent(e.payload));
+  TAURI.event.listen('shield-ready', () => { if ($('#pShield').classList.contains('open')) fillShield(); });
+  invoke('shields_global', { patch: {} }).then(i => { shieldsCfg = i.global; toggleState.fp = i.global.fingerprint !== 2; }).catch(() => {});
   addEventListener('resize', syncLayout);
   new ResizeObserver(syncLayout).observe($('#stage'));
   /* Speicher sparen: Hintergrund-Tabs schlafen legen */

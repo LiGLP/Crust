@@ -167,9 +167,11 @@
     <div class="sh-count"><b id="shCount">0</b> Tracker, Anzeigen und mehr blockiert</div>
     <button class="sh-adv" id="shAdv"><svg class="ic" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2 2M16.400 16.400l2 2M18.400 5.600l-2 2M7.600 16.400l-2 2"/></svg><span>Erweiterte Optionen</span><svg class="ic chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
     <div class="sh-adv-body" id="shAdvBody">
-      <div class="row"><span>Tracker &amp; Anzeigen blockieren</span><em>Standard</em></div>
-      <div class="row"><span>Cookies blockieren</span><em>Drittanbieter</em></div>
-      <div class="row"><span>Fingerprinting blockieren</span><em>An</em></div>
+      <label class="row"><span>Tracker &amp; Anzeigen blockieren</span><select id="shAds"><option value="1">Standard</option><option value="0">Aggressiv</option><option value="2">Alle erlauben</option></select></label>
+      <label class="row"><span>Cookies blockieren</span><select id="shCookies"><option value="0">Drittanbieter</option><option value="1">Alle</option><option value="2">Alle erlauben</option></select></label>
+      <label class="row"><span>Fingerprinting blockieren</span><select id="shFp"><option value="1">Standard</option><option value="0">Aggressiv</option><option value="2">Aus</option></select></label>
+      <label class="row"><span>HTTPS-Upgrade</span><select id="shHttps"><option value="1">Standard</option><option value="0">Strikt</option><option value="2">Aus</option></select></label>
+      <ul class="sh-list" id="shList"></ul>
     </div>
     <p class="sh-foot">Falls diese Site nicht zu funktionieren scheint, versuche es, wenn Shields aus ist.<br>Dies kann den Datenschutz von Crust reduzieren. <a href="#" id="shMore">Weitere Informationen</a></p>
   </div>

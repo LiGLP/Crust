@@ -15,6 +15,15 @@ tauri-build = { version = "2", features = [] }
 # "unstable" schaltet Multiwebview frei (eine Webview pro Tab im selben Fenster)
 tauri = { version = "2", features = ["unstable"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Brave's eigene Filter-Engine (dieselbe, die Brave Shields im Browser benutzt).
+# "single-thread" aus, damit die Engine Send + Sync ist und im Hintergrund gebaut werden kann.
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+
+# Anfragen im WebView2 abfangen (nur Windows)
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = "0.62"
 
 # Kleinere Binary = weniger Arbeitsspeicher
 [profile.release]

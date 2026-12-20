@@ -107,7 +107,14 @@ body[data-view=site] .shield.on .badge { transform: scale(1); }
 .sh-adv svg { width: 18px; height: 18px; } .sh-adv .chev { transition: transform .25s; }
 .sh-adv.open .chev { transform: rotate(180deg); }
 .sh-adv-body { max-height: 0; overflow: hidden; transition: max-height .3s ease; background: #262629; }
-.sh-adv-body.open { max-height: 160px; }
+.sh-adv-body.open { max-height: 330px; }
+.sh-adv-body .row { align-items: center; gap: 12px; cursor: pointer; }
+.sh-adv-body select, .s-native { background: #1f1f22; color: #e8e8ec; border: 1px solid #4a4a50; border-radius: 8px; padding: 6px 8px; font-size: 12.5px; font-family: inherit; cursor: pointer; }
+.sh-adv-body select:disabled { opacity: .45; cursor: default; }
+.sh-list { list-style: none; margin: 0; padding: 4px 22px 12px; font-size: 12px; color: #a6a6ac; max-height: 96px; overflow: auto; }
+.sh-list:empty { display: none; }
+.sh-list li { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
+.sh-list li b { font-weight: 500; color: #d6d6da; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-adv-body .row { display: flex; justify-content: space-between; padding: 10px 22px; font-size: 13px; }
 .sh-adv-body em { font-style: normal; color: #a6a6ac; }
 .sh-foot { padding: 14px 22px 18px; font-size: 12px; color: #a6a6ac; text-align: center; border-top: 1px solid var(--line); line-height: 1.5; }

@@ -6,9 +6,14 @@
 //!   * Webviews werden erst beim ersten Seitenaufruf erzeugt (Neuer Tab / Einstellungen = 0 MB extra),
 //!   * nicht sichtbare Tabs werden vom UI geschlossen ("schlafen") und bei Bedarf neu geladen,
 //!   * es ist immer hoechstens eine Webview sichtbar.
-use std::sync::Mutex;
+mod shields;
+#[cfg(windows)]
+mod shields_win;
+
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+use shields::Shields;
 use tauri::{
     webview::{PageLoadEvent, WebviewBuilder},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, WebviewUrl,
@@ -58,6 +63,7 @@ fn place(wv: &tauri::Webview, b: Bounds) {
 async fn tab_open(
     app: AppHandle,
     layout: State<'_, Layout>,
+    shields: State<'_, Arc<Shields>>,
     id: u32,
     url: String,
     x: f64,
@@ -78,7 +84,11 @@ async fn tab_open(
     let window = app.get_window("main").ok_or("Hauptfenster fehlt")?;
 
     let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
+    let sh: Arc<Shields> = shields.inner().clone();
+    let sh_page = sh.clone();
     let builder = WebviewBuilder::new(label(id), WebviewUrl::External(url))
+        // Fingerprinting-Schutz laeuft vor jedem Seitenskript, auch in iframes
+        .initialization_script_for_all_frames(shields::fp_script(&sh))
         // Nur Webseiten erlauben, keine file:/javascript:-Navigation
         .on_navigation(move |u| {
             let ok = matches!(u.scheme(), "http" | "https" | "about");
@@ -90,20 +100,31 @@ async fn tab_open(
             }
             ok
         })
-        .on_page_load(move |_wv, payload| {
+        .on_page_load(move |wv, payload| {
             let loading = matches!(payload.event(), PageLoadEvent::Started);
-            let _ = a2.emit(
-                "tab-event",
-                TabEvent { id, url: Some(payload.url().to_string()), title: None, loading: Some(loading) },
-            );
+            let url = payload.url().to_string();
+            if loading {
+                sh_page.page_started(id, &url);
+            } else {
+                sh_page.page_finished(id);
+                // Anzeigen-Platzhalter dieser Seite ausblenden
+                if let Some(css) = sh_page.cosmetic_css(&url) {
+                    let _ = wv.eval(shields::cosmetic_script(&css));
+                }
+                sh_page.emit(&a2, id, true);
+            }
+            let _ = a2.emit("tab-event", TabEvent { id, url: Some(url), title: None, loading: Some(loading) });
         })
         .on_document_title_changed(move |_wv, title| {
             let _ = a3.emit("tab-event", TabEvent { id, url: None, title: Some(title), loading: None });
         });
 
-    window
+    let _wv = window
         .add_child(builder, LogicalPosition::new(b.x, b.y), LogicalSize::new(b.w.max(1.0), b.h.max(1.0)))
         .map_err(|e| e.to_string())?;
+    // Shields: Anfragen dieser Webview vor dem Laden pruefen (WebView2)
+    #[cfg(windows)]
+    shields_win::attach(&_wv, id, sh, app.clone());
     Ok(())
 }
 
@@ -142,7 +163,8 @@ async fn tab_show(app: AppHandle, id: Option<u32>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn tab_close(app: AppHandle, id: u32) -> Result<(), String> {
+async fn tab_close(app: AppHandle, shields: State<'_, Arc<Shields>>, id: u32) -> Result<(), String> {
+    shields.forget_tab(id);
     if let Some(wv) = app.get_webview(&label(id)) {
         wv.close().map_err(|e| e.to_string())?;
     }
@@ -174,6 +196,11 @@ pub fn run() {
     tauri::Builder::default()
         .manage(Layout::default())
         .setup(|app| {
+            // Shields: Einstellungen laden, Filterlisten im Hintergrund bauen
+            let sh = Shields::new(app.handle());
+            app.manage(sh.clone());
+            shields::spawn_loader(app.handle().clone(), sh);
+
             // Fenster ohne Webview + UI-Webview als Kind: so duerfen Tab-Webviews darueber liegen.
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Crust")
@@ -196,7 +223,10 @@ pub fn run() {
             tab_reload,
             tab_show,
             tab_close,
-            tab_layout
+            tab_layout,
+            shields::shields_get,
+            shields::shields_site,
+            shields::shields_global
         ])
         .run(tauri::generate_context!())
         .expect("Crust konnte nicht gestartet werden");
