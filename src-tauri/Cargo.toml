@@ -6,10 +6,26 @@ edition = "2021"
 
 [lib]
 name = "crust_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# "unstable" schaltet Multiwebview frei (eine Webview pro Tab im selben Fenster)
+tauri = { version = "2", features = ["unstable"] }
+serde = { version = "1", features = ["derive"] }
+
+# Kleinere Binary = weniger Arbeitsspeicher
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Auch im Dev-Modus flott: Abhaengigkeiten optimiert, eigener Code leicht optimiert
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

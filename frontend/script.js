@@ -2,6 +2,16 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const body = document.body;
 
+/* ---------- Tauri-Bruecke (echte Seiten) ---------- */
+const TAURI = window.__TAURI__;
+const REAL = !!TAURI;                       // true = in der Tauri-App, false = reine Browser-Vorschau
+if (REAL) body.classList.add('real');
+const invoke = REAL ? TAURI.core.invoke : async () => {};
+let cmdQueue = Promise.resolve();            // alle Webview-Befehle laufen nacheinander
+const enqueue = fn => (cmdQueue = cmdQueue.then(fn).catch(err => { console.warn('tauri:', err); toast('Fehler: ' + (err && err.message || err), true); }));
+const SLEEP_MS = 3 * 60 * 1000;              // Hintergrund-Tabs nach 3 Min. schlafen legen (Speicher freigeben)
+const MAX_LIVE_BG = 3;                       // maximal so viele Hintergrund-Tabs gleichzeitig geladen
+
 /* ---------- Icons ---------- */
 const P = {
   plus: 'M5 5h14v14H5zM12 8v8M8 12h8', win: 'M4 6h16v12H4zM4 10h16',
@@ -27,9 +37,9 @@ const ic = (k, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24"><path d=
 
 /* ---------- Toast ---------- */
 let toastT;
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg + ' – folgt bald'; t.classList.add('show');
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800);
+function toast(msg, raw) {
+  const t = $('#toast'); t.textContent = raw ? msg : msg + ' – folgt bald'; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), raw ? 9000 : 1800);
 }
 document.addEventListener('click', e => { const t = e.target.closest('[data-toast]'); if (t) { closePopups(); toast(t.dataset.toast); } });
 
@@ -45,7 +55,7 @@ function hostOf(v) {
     return v.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0].toLowerCase();
   return null;
 }
-function blockedFor(host) { let h = 0; for (const c of host) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 3 + (h % 12); }
+function blockedFor(host) { if (REAL) return 0; let h = 0; for (const c of host) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 3 + (h % 12); }
 
 function render(state) {
   const prev = body.dataset.view;
@@ -53,30 +63,38 @@ function render(state) {
   body.classList.toggle('private', privateMode);
   const url = $('#urlInput'), chip = $('#urlChip'), ico = $('#urlSearchIco');
   chip.hidden = state.view !== 'settings'; ico.style.display = state.view === 'settings' ? 'none' : '';
-  url.value = state.view === 'site' ? state.host : state.view === 'settings' ? 'crust://settings' + (state.page && state.page !== 'start' ? '/' + (state.page === 'schutz' ? 'shields' : state.page) : '') : '';
+  url.value = state.view === 'site' ? (state.url ? state.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : state.host) : state.view === 'settings' ? 'crust://settings' + (state.page && state.page !== 'start' ? '/' + (state.page === 'schutz' ? 'shields' : state.page) : '') : '';
   $('#btnTorPill').hidden = !privateMode;
   $('#btnBack').disabled = hi === 0; $('#btnFwd').disabled = hi >= hist.length - 1;
-  document.title = state.view === 'site' ? state.host + ' – Crust' : state.view === 'settings' ? 'Einstellungen – Crust' : privateMode ? 'Neuer privater Tab' : 'Neuer Tab – Crust';
+  document.title = state.view === 'site' ? (state.title || state.host) + ' – Crust' : state.view === 'settings' ? 'Einstellungen – Crust' : privateMode ? 'Neuer privater Tab' : 'Neuer Tab – Crust';
   updateShield(state, prev);
   if (state.view === 'settings') renderSettings(state.page || 'start');
   if (state.view === 'site') {
     $('#siteHost').textContent = state.host; $('#siteFav').textContent = state.host[0].toUpperCase();
     $('#siteBlocked').textContent = blockedFor(state.host);
-    $('#siteSub').textContent = state.query ? `Suchergebnisse für „${state.query}“ · simulierte Webseite` : 'Simulierte Webseite · hier würde der Inhalt stehen';
+    if (REAL) $('#siteSub').textContent = 'Seite wird geladen…'; else $('#siteSub').textContent = state.query ? `Suchergebnisse für „${state.query}“ · simulierte Webseite` : 'Simulierte Webseite · hier würde der Inhalt stehen';
   }
   if (state.view === 'private') startTor();
   if (state.view === 'newtab') { resetSearch(); }
   renderTabs();
+  syncContent();
 }
 function go(state) { hist.splice(hi + 1); hist.push(state); hi++; render(state); closePopups(); }
 $('#btnBack').onclick = () => { if (hi > 0) render(hist[--hi]); };
 $('#btnFwd').onclick = () => { if (hi < hist.length - 1) render(hist[++hi]); };
-$('#btnReload').onclick = () => render(hist[hi]);
+$('#btnReload').onclick = () => { if (REAL && hist[hi].view === 'site' && active.live) enqueue(() => invoke('tab_reload', { id: active.id })); else render(hist[hi]); };
 const homeState = () => ({ view: privateMode ? 'private' : 'newtab' });
 
 function navigate(value) {
   const v = value.trim(); if (!v) return;
   const host = hostOf(v);
+  if (REAL) {
+    if (active && active.private) { toast('Privates Surfen'); return; }   // ohne Backend nicht sicher moeglich
+    const url = host ? (/^https?:\/\//i.test(v) ? v : 'https://' + v) : 'https://duckduckgo.com/?q=' + encodeURIComponent(v);
+    let u; try { u = new URL(url); } catch { toast('Ungültige Adresse'); return; }
+    go({ view: 'site', host: u.hostname.replace(/^www\./, ''), url, query: host ? undefined : v });
+    return;
+  }
   if (host) go({ view: 'site', host });
   else go({ view: 'site', host: 'suche.crust', query: v });
 }
@@ -89,21 +107,21 @@ function updateShield(state, prev) {
   const enabled = on ? shields[state.host] !== false : false;
   sh.classList.toggle('on', on && enabled); sh.classList.toggle('off', on && !enabled);
   const badge = $('#shieldBadge'); badge.textContent = on ? blockedFor(state.host) : 0;
-  badge.style.display = shieldsGlobal.count ? '' : 'none';
-  if (on && prev !== 'site') { sh.classList.remove('snap'); void sh.offsetWidth; sh.classList.add('snap'); countUp(badge, blockedFor(state.host)); }
+  badge.style.display = shieldsGlobal.count && on && blockedFor(state.host) > 0 ? '' : 'none';
+  if (on && prev !== 'site') { sh.classList.remove('snap'); void sh.offsetWidth; sh.classList.add('snap'); if (blockedFor(state.host) > 0) countUp(badge, blockedFor(state.host)); }
   else if (!on && prev === 'site') { sh.classList.remove('snap'); sh.classList.remove('release'); void sh.offsetWidth; sh.classList.add('release'); }
 }
 function countUp(el, n) { let i = 0; const t = setInterval(() => { el.textContent = Math.min(++i, n); if (i >= n) clearInterval(t); }, 70); }
 
 /* ---------- Popups ---------- */
-function closePopups() { $$('.popup.open').forEach(p => p.classList.remove('open')); $('#pSub').classList.remove('open'); }
+function closePopups() { $$('.popup.open').forEach(p => p.classList.remove('open')); $('#pSub').classList.remove('open'); syncContent(); }
 function openPopup(id, anchor) {
   const was = $('#' + id).classList.contains('open'); closePopups(); if (was) return;
   const p = $('#' + id);
   if (id === 'pShield') fillShield();
   const r = anchor.getBoundingClientRect();
   const right = Math.max(10, innerWidth - r.right - (anchor.classList.contains('shield') ? 150 : 8));
-  p.style.right = right + 'px'; p.classList.add('open');
+  p.style.right = right + 'px'; p.classList.add('open'); syncContent();
 }
 $$('[data-popup]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openPopup(b.dataset.popup, b); }));
 $$('[data-close]').forEach(b => b.addEventListener('click', closePopups));
@@ -113,7 +131,7 @@ document.addEventListener('mousedown', e => { if (!e.target.closest('.popup') &&
 function fillShield() {
   const st = hist[hi], site = st.view === 'site';
   $('#shHost').textContent = site ? st.host : 'Keine Website';
-  $('#shState').innerHTML = site ? (shields[st.host] === false ? 'Shields ist <b>deaktiviert</b>.' : 'Für diese Website ist Shields <b>aktiviert</b>.') : 'Öffne eine Website, um Shields zu nutzen.';
+  if (REAL && site) { $('#shState').textContent = 'Blockierung ist noch nicht aktiv (folgt mit dem Backend).'; } else $('#shState').innerHTML = site ? (shields[st.host] === false ? 'Shields ist <b>deaktiviert</b>.' : 'Für diese Website ist Shields <b>aktiviert</b>.') : 'Öffne eine Website, um Shields zu nutzen.';
   const sw = $('#shSwitch'); sw.disabled = !site; sw.checked = site ? shields[st.host] !== false : false;
   $('#shCount').textContent = site && shields[st.host] !== false ? blockedFor(st.host) : 0;
 }
@@ -299,7 +317,8 @@ function newTab(opts = {}) {
 }
 function switchTab(t) {
   if (active) { active.hi = hi; }
-  active = t; hist = t.hist; hi = t.hi; privateMode = t.private; torKind = t.torKind;
+  if (active) active.lastActive = Date.now();
+  active = t; t.lastActive = Date.now(); hist = t.hist; hi = t.hi; privateMode = t.private; torKind = t.torKind;
   clearInterval(torT); closePopups(); render(hist[hi]);
 }
 function closeTab(t) {
@@ -307,14 +326,21 @@ function closeTab(t) {
   const el = $(`.tab[data-id="${t.id}"]`);
   const finish = () => {
     tabs.splice(i, 1); clearInterval(torT);
+    if (t.live) { t.live = false; enqueue(() => invoke('tab_close', { id: t.id })); }
     if (!tabs.length) { active = null; newTab(); return; }
     if (t === active) switchTab(tabs[Math.min(i, tabs.length - 1)]); else renderTabs();
   };
   if (el) { el.classList.add('closing'); setTimeout(finish, 160); } else finish();
 }
+const favOK = new Set();
+window.favLoaded = img => { favOK.add(img.getAttribute('src')); img.parentNode.classList.add('has'); };
 function tabInfo(t) {
   const s = t.hist[t === active ? hi : t.hi];
-  if (s.view === 'site') return { title: s.query ? s.query + ' – Suche' : s.host, fav: s.host[0].toUpperCase() };
+  if (s.view === 'site') {
+    let icon = '';
+    if (!t.private) { try { icon = (s.url ? new URL(s.url).origin : 'https://' + s.host) + '/favicon.ico'; } catch {} }
+    return { title: s.title || (s.query ? s.query + ' – Suche' : s.host), fav: s.host[0].toUpperCase(), icon };
+  }
   if (s.view === 'settings') return { title: 'Einstellungen', fav: '' };
   if (s.view === 'private') return { title: t.torKind === 'tor' ? 'Neuer Tor-Tab' : 'Neuer privater Tab', fav: '' };
   return { title: t.private ? 'Neuer privater Tab' : 'Neuer Tab', fav: '' };
@@ -323,8 +349,8 @@ function renderTabs() {
   if (active) active.hi = hi;
   $('#tabs').innerHTML = tabs.map(t => {
     const i = tabInfo(t);
-    return `<div class="tab ${t === active ? 'on' : ''} ${t.private ? 'priv' : ''} ${t.id === enterId ? 'enter' : ''}" data-id="${t.id}" title="${i.title}">
-      ${i.fav ? `<i class="tfav">${i.fav}</i>` : '<i class="tfav crab-f"></i>'}<span class="ttitle">${i.title}</span><button class="tclose" aria-label="Tab schließen">✕</button></div>`;
+    return `<div class="tab ${t === active ? 'on' : ''} ${REAL && !t.live && t !== active && t.hist[t.hi].view === 'site' ? 'sleep' : ''} ${t.private ? 'priv' : ''} ${t.id === enterId ? 'enter' : ''}" data-id="${t.id}" title="${i.title}">
+      ${i.fav ? `<i class="tfav ${favOK.has(i.icon) ? 'has' : ''}">${i.fav}${i.icon ? `<img src="${i.icon}" alt="" referrerpolicy="no-referrer" onload="favLoaded(this)" onerror="this.remove()">` : ''}</i>` : '<i class="tfav crab-f"></i>'}<span class="ttitle">${i.title}</span><button class="tclose" aria-label="Tab schließen">✕</button></div>`;
   }).join('');
   enterId = 0;
 }
@@ -347,6 +373,65 @@ if (window.__TAURI__) {
   const w = window.__TAURI__.window.getCurrentWindow();
   $('#winctl').hidden = false; body.classList.add('tauri');
   $('#wMin').onclick = () => w.minimize(); $('#wMax').onclick = () => w.toggleMaximize(); $('#wClose').onclick = () => w.close();
+}
+
+/* ---------- Echte Seiten: Content-Webviews ---------- */
+let lastShown;                       // zuletzt angezeigte Webview-ID (undefined = unbekannt)
+let layoutQueued = false;
+function stageRect() { const r = $('#stage').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }
+function syncLayout() {
+  if (!REAL || layoutQueued) return; layoutQueued = true;
+  requestAnimationFrame(() => { layoutQueued = false; const r = stageRect(); enqueue(() => invoke('tab_layout', r)); });
+}
+function ensureLive(t, st) {
+  if (!t.live) {
+    t.live = true; t.liveUrl = st.url; t.navAt = Date.now(); lastShown = undefined; setLoading(t, true);
+    const r = stageRect(); enqueue(() => invoke('tab_open', { id: t.id, url: st.url, ...r }));
+  } else if (t.liveUrl !== st.url) {
+    t.liveUrl = st.url; t.navAt = Date.now(); setLoading(t, true);
+    enqueue(() => invoke('tab_navigate', { id: t.id, url: st.url }));
+  }
+}
+function setLoading(t, v) { t.loading = v; if (t === active) body.classList.toggle('loading', v); }
+function syncContent() {
+  if (REAL && active) body.classList.toggle('loading', !!active.loading && hist[hi].view === 'site');
+  if (!REAL || !active) return;
+  const st = hist[hi], onSite = st.view === 'site' && !active.private;
+  if (onSite) ensureLive(active, st);
+  else if (active.live) { active.live = false; active.liveUrl = null; enqueue(() => invoke('tab_close', { id: active.id })); lastShown = undefined; }
+  const want = onSite && !$$('.popup.open').length ? active.id : null;   // Popups liegen unter der Webview -> Seite kurz ausblenden
+  if (want !== lastShown) { lastShown = want; enqueue(() => invoke('tab_show', { id: want })); }
+}
+/* Ereignisse aus den Seiten: URL- und Titelaenderungen */
+function onTabEvent(p) {
+  const t = tabs.find(x => x.id === p.id); if (!t) return;
+  const isA = t === active, idx = isA ? hi : t.hi, s = t.hist[idx];
+  if (!s || s.view !== 'site') return;
+  if (p.loading === true || p.loading === false) setLoading(t, p.loading);
+  if (p.title != null) { s.title = p.title; if (isA) document.title = p.title + ' – Crust'; renderTabs(); return; }
+  if (!p.url || p.url === s.url) return;
+  let u; try { u = new URL(p.url); } catch { return; }
+  if (!/^https?:$/.test(u.protocol)) return;
+  const host = u.hostname.replace(/^www\./, '');
+  t.liveUrl = p.url;
+  if (Date.now() - (t.navAt || 0) < 2500) { s.url = p.url; s.host = host; s.title = undefined; }   // Weiterleitung: Eintrag ersetzen
+  else { t.hist.splice(idx + 1); t.hist.push({ view: 'site', host, url: p.url }); if (isA) hi++; else t.hi++; }
+  if (isA) render(hist[hi]); else renderTabs();
+}
+if (REAL) {
+  TAURI.event.listen('tab-event', e => onTabEvent(e.payload));
+  addEventListener('resize', syncLayout);
+  new ResizeObserver(syncLayout).observe($('#stage'));
+  /* Speicher sparen: Hintergrund-Tabs schlafen legen */
+  setInterval(() => {
+    const live = tabs.filter(t => t.live && t !== active).sort((a, b) => a.lastActive - b.lastActive);
+    live.forEach((t, i) => {
+      if (Date.now() - (t.lastActive || 0) > SLEEP_MS || live.length - i > MAX_LIVE_BG) {
+        t.live = false; t.liveUrl = null; enqueue(() => invoke('tab_close', { id: t.id }));
+      }
+    });
+    renderTabs();
+  }, 30000);
 }
 
 newTab();

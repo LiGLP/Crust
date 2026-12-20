@@ -276,3 +276,15 @@ body.private .tab.on::before, body.private .tab.on::after { background: radial-g
 body.private .newtab-btn:hover { background: #2a1a3a; }
 .tab { overflow: visible; } .tab .ttitle, .tab .tfav { overflow: hidden; }
 .tab.closing { overflow: hidden; }
+
+/* Favicons + schlafende Tabs + echte Seiten */
+.tfav { position: relative; overflow: hidden; }
+.tfav img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.tfav.has { background: transparent; color: transparent; }
+.tab.sleep { opacity: .6; }
+body.real .site-cards, body.real .site-note { display: none; }
+
+/* Ladebalken unter der Navigationsleiste */
+.navbar::after { content: ""; position: absolute; left: 0; bottom: -1px; height: 2px; width: 100%; background: linear-gradient(90deg, transparent, #7b80f0, transparent); transform: translateX(-100%); opacity: 0; pointer-events: none; }
+body.loading .navbar::after { opacity: 1; animation: loadbar 1s linear infinite; }
+@keyframes loadbar { to { transform: translateX(100%); } }
