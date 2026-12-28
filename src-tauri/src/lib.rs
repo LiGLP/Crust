@@ -9,9 +9,12 @@
 mod brave_import;
 mod downloads;
 mod extensions;
+mod history;
 mod icons;
 #[cfg(windows)]
 mod keys_win;
+#[cfg(windows)]
+mod page_win;
 #[cfg(windows)]
 mod win_clip;
 mod shields;
@@ -159,6 +162,7 @@ async fn tab_open(
     {
         shields_win::attach(&_wv, id, sh, app.clone());
         keys_win::attach(&_wv, app.clone());
+        page_win::attach(&_wv, id, app.state::<Arc<history::History>>().inner().clone(), app.clone());
     }
     Ok(())
 }
@@ -319,6 +323,7 @@ pub fn run() {
             let sh = Shields::new(app.handle());
             app.manage(sh.clone());
             app.manage(downloads::Downloads::new(app.handle()));
+            app.manage(history::History::new(app.handle()));
             shields::spawn_loader(app.handle().clone(), sh);
 
             // Fenster ohne Webview + UI-Webview als Kind: so duerfen Tab-Webviews darueber liegen.
@@ -388,7 +393,8 @@ pub fn run() {
             brave_import::import_brave,
             brave_import::bookmarks_list,
             brave_import::bookmark_toggle,
-            brave_import::history_list,
+            history::history_list,
+            history::history_enabled,
             brave_import::passwords_list,
             brave_import::password_reveal,
             brave_import::import_passwords_csv

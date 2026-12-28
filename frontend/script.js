@@ -57,13 +57,13 @@ function hostOf(v) {
 }
 function blockedFor(host) { if (REAL) { const sh = active && active.shield; return sh && sh.host === host ? sh.total : 0; } let h = 0; for (const c of host) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 3 + (h % 12); }
 
-function render(state) {
+function render(state, fromPage) {             // fromPage: die Seite hat sich selbst geaendert, Getipptes in der Adresszeile bleibt stehen
   const prev = body.dataset.view;
   body.dataset.view = state.view;
   body.classList.toggle('private', privateMode);
   const url = $('#urlInput'), chip = $('#urlChip'), ico = $('#urlSearchIco');
   chip.hidden = state.view !== 'settings'; ico.style.display = state.view === 'settings' ? 'none' : '';
-  url.value = state.view === 'site' ? (state.url ? state.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : state.host) : state.view === 'settings' ? 'crust://settings' + (state.page && state.page !== 'start' ? '/' + (state.page === 'schutz' ? 'shields' : state.page) : '') : '';
+  if (!(fromPage && document.activeElement === url)) url.value = state.view === 'site' ? (state.url ? state.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : state.host) : state.view === 'settings' ? 'crust://settings' + (state.page && state.page !== 'start' ? '/' + (state.page === 'schutz' ? 'shields' : state.page) : '') : '';
   $('#btnTorPill').hidden = !privateMode;
   $('#btnBack').disabled = hi === 0; $('#btnFwd').disabled = hi >= hist.length - 1;
   document.title = state.view === 'site' ? (state.title || state.host) + ' – Crust' : state.view === 'settings' ? 'Einstellungen – Crust' : privateMode ? 'Neuer privater Tab' : 'Neuer Tab – Crust';
@@ -446,7 +446,7 @@ $('#setNav').addEventListener('click', e => { const b = e.target.closest('[data-
 const tog = (id, label, desc, on = true) => `<div class="s-row"><div>${label}${desc ? `<small>${desc}</small>` : ''}</div><label class="switch"><input type="checkbox" data-t="${id}" ${on ? 'checked' : ''}><i></i></label></div>`;
 const sel = (label, v) => `<div class="s-row"><div>${label}</div><div class="s-select">${v}${ic('chev').replace('<svg class="ic "', '<svg style="width:14px;transform:rotate(90deg)" class="ic"')}</div></div>`;
 const gsel = (label, key, opts) => `<div class="s-row"><div>${label}</div><select class="s-native" data-g="${key}">${opts.map(o => `<option value="${o[0]}" ${shieldsCfg[key] === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>`;
-const toggleState = { count: true, js: false, fp: true, cookies: true, forget: false, contact: true, fb: true, tw: true };
+const toggleState = { history: true, count: true, js: false, fp: true, cookies: true, forget: false, contact: true, fb: true, tw: true };
 let startMode = 'last', ntShows = 'Instrumententafel';
 const PAGES = {
   import: () => `<h2>Aus Brave importieren</h2>
@@ -467,6 +467,8 @@ const PAGES = {
         ${[['new', 'Seite „Neuer Tab“ öffnen'], ['last', 'Zuletzt angesehene Seiten öffnen'], ['custom', 'Bestimmte Seite oder Seiten öffnen']].map(r => `<div class="radio ${startMode === r[0] ? 'on' : ''}" data-r="${r[0]}"><i></i>${r[1]}</div>`).join('')}</div></div>
     <h2>Neuer-Tab-Seite</h2>
     <div class="s-card">${sel('Neue Tab-Seite zeigt', ntShows)}<div class="s-row click" data-toast="Neue Tab-Seite anpassen"><div>Neue Tab-Seite anpassen</div>${ic('ext', 'go')}</div></div>`,
+  privacy: () => `<h2>Datenschutz und Sicherheit</h2>
+    <div class="s-card">${tog('history', 'Verlauf speichern', 'Besuchte Seiten werden nur auf diesem Rechner gespeichert. Private Tabs nie.', toggleState.history)}</div>`,
   schutz: () => `
     <h2>Schutz</h2>
     <div class="s-card"><div class="s-desc"><b style="font-size:14px">Werbung und Tracker blockieren</b><p style="margin-top:10px">Dies sind die Standardeinstellungen für den Schutz. Sie gelten für alle Websites, sofern Sie nicht im Schutz-Menü auf einer bestimmten Website Änderungen vornehmen. Wenn Sie die folgenden Einstellungen ändern, hat dies keine Auswirkung auf die Einstellungen die Sie auf bestimmten Websites bereits gemacht haben</p><p>Dadurch werden die meisten Anzeigen auf Websites blockiert.</p></div>
@@ -518,7 +520,7 @@ const AFTER = {
   },
   async verlauf() {
     const draw = async () => { const l = REAL ? await invoke('history_list', { query: $('#histQ').value, limit: 200 }) : [];
-      $('#histList').innerHTML = l.length ? l.map(h => dataRow(h.url, h.title, hostLabel(h.url) + ' • ' + fmtDay(h.last))).join('') : '<li class="dl-empty">Kein Verlauf. Importiere ihn aus Brave.</li>'; };
+      $('#histList').innerHTML = l.length ? l.map(h => dataRow(h.url, h.title, hostLabel(h.url) + ' • ' + fmtDay(h.last))).join('') : '<li class="dl-empty">Keine Einträge.</li>'; };
     let t; $('#histQ').oninput = () => { clearTimeout(t); t = setTimeout(draw, 200); }; draw();
   },
   async lesezeichen() {
@@ -548,6 +550,7 @@ function renderSettings(page) {
 $('#setContent').addEventListener('change', e => {
   const g = e.target.dataset.g; if (g) { if (REAL) setGlobal({ [g]: +e.target.value }); return; }
   const t = e.target.dataset.t; if (!t) return; toggleState[t] = e.target.checked;
+  if (t === 'history' && REAL) invoke('history_enabled', { set: e.target.checked }).catch(err => toast(String(err), true));
   if (t === 'fp' && REAL) setGlobal({ fingerprint: e.target.checked ? 1 : 2 });
   if (t === 'count') { shieldsGlobal.count = e.target.checked; updateShield(hist[hi], hist[hi].view); }
 });
@@ -754,18 +757,27 @@ function onTabEvent(p) {
   if (!/^https?:$/.test(u.protocol)) return;
   const host = u.hostname.replace(/^www\./, '');
   t.liveUrl = p.url;
+  if (p.same) {                              // nur die Adresse aenderte sich (Unterseite, Anker): Titel gilt weiter
+    const quick = Date.now() - (t.sameAt || 0) < 1000; t.sameAt = Date.now();
+    if (quick || Date.now() - (t.navAt || 0) < 2500) { s.url = p.url; s.host = host; }
+    else { t.hist.splice(idx + 1); t.hist.push({ view: 'site', host, url: p.url, title: s.title }); if (isA) hi++; else t.hi++; }
+    if (isA) render(hist[hi], true); else renderTabs();
+    return;
+  }
   if (Date.now() - (t.navAt || 0) < 2500) { s.url = p.url; s.host = host; s.title = undefined; }   // Weiterleitung: Eintrag ersetzen
   else { t.hist.splice(idx + 1); t.hist.push({ view: 'site', host, url: p.url }); if (isA) hi++; else t.hi++; }
-  if (isA) render(hist[hi]); else renderTabs();
+  if (isA) render(hist[hi], true); else renderTabs();
 }
 if (REAL) {
   TAURI.event.listen('tab-event', e => onTabEvent(e.payload));
+  TAURI.event.listen('tab-url', e => onTabEvent({ id: e.payload[0], url: e.payload[1], same: true }));
   TAURI.event.listen('shield-event', e => onShieldEvent(e.payload));
   TAURI.event.listen('page-click', () => closePopups());
   TAURI.event.listen('shortcut', e => runShortcut(e.payload));
   TAURI.event.listen('ext-installed', e => { loadExtensions(); toast(e.payload ? 'Erweiterung installiert und aktiv' : 'Installation fehlgeschlagen', true); });      // Klick auf die Webseite schliesst offene Popups
   TAURI.event.listen('download-event', e => onDownload(e.payload));
   TAURI.event.listen('shield-ready', () => { if ($('#pShield').classList.contains('open')) fillShield(); });
+  invoke('history_enabled', { set: null }).then(v => { toggleState.history = v; }).catch(() => {});
   invoke('shields_global', { patch: {} }).then(i => { shieldsCfg = i.global; toggleState.fp = i.global.fingerprint !== 2; }).catch(() => {});
   addEventListener('resize', syncLayout);
   new ResizeObserver(syncLayout).observe($('#stage'));

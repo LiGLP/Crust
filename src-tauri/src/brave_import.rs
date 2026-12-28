@@ -284,10 +284,10 @@ pub struct Bookmark {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct HistoryItem {
-    url: String,
-    title: String,
-    visits: i64,
-    last: i64,
+    pub url: String,
+    pub title: String,
+    pub visits: i64,
+    pub last: i64,
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Login {
@@ -558,11 +558,8 @@ pub async fn bookmarks_list(app: AppHandle) -> Result<Vec<Bookmark>, String> {
     Ok(load(&app, "bookmarks.json"))
 }
 
-#[tauri::command]
-pub async fn history_list(app: AppHandle, query: String, limit: usize) -> Result<Vec<HistoryItem>, String> {
-    let q = query.to_lowercase();
-    let v: Vec<HistoryItem> = load(&app, "history.json");
-    Ok(v.into_iter().filter(|h| q.is_empty() || h.url.to_lowercase().contains(&q) || h.title.to_lowercase().contains(&q)).take(limit.min(500)).collect())
+pub fn imported_history(app: &AppHandle) -> Vec<HistoryItem> {
+    load(app, "history.json")
 }
 
 #[tauri::command]
