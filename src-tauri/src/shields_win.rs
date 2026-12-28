@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tauri::{webview::PlatformWebview, AppHandle};
 use webview2_com::{
     take_pwstr, Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
-    WebResourceRequestedEventHandler,
+    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
 };
 use windows::core::{BOOL, HSTRING, PWSTR};
 
@@ -51,6 +51,45 @@ fn attach_inner(pw: PlatformWebview, id: u32, sh: Arc<Shields>, app: AppHandle) 
         ] {
             let _ = core.AddWebResourceRequestedFilter(&all, ctx);
         }
+
+        // --- Klick auf die Seite: Popups der Oberflaeche schliessen
+        let a_click = app.clone();
+        let mut tok_msg = 0i64;
+        let _ = core.add_WebMessageReceived(
+            &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut p = PWSTR::null();
+                    if args.TryGetWebMessageAsString(&mut p).is_ok() {
+                        use tauri::{Emitter, Manager};
+                        let msg = take_pwstr(p);
+                        if msg == "crust-click" {
+                            let _ = a_click.emit_to("ui", "page-click", ());
+                        } else if let Some(ext) = msg.strip_prefix("crust-ext:") {
+                            // Installation nur von Nachrichten der Chrome-Web-Store-Seite selbst annehmen
+                            let mut sp = PWSTR::null();
+                            let from_store = args.Source(&mut sp).is_ok() && take_pwstr(sp).starts_with("https://chromewebstore.google.com/");
+                            if from_store {
+                                let (app2, ext) = (a_click.clone(), ext.to_string());
+                                tauri::async_runtime::spawn(async move {
+                                    let res = crate::extensions::ext_install(app2.clone(), ext).await;
+                                    let (ok, text) = match &res {
+                                        Ok(_) => (true, String::new()),
+                                        Err(e) => (false, e.clone()),
+                                    };
+                                    if let Some(wv) = app2.get_webview(&crate::label(id)) {
+                                        let lit = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".into());
+                                        let _ = wv.eval(format!("window.__crustExt&&window.__crustExt({ok},{lit})"));
+                                    }
+                                    let _ = app2.emit_to("ui", "ext-installed", ok);
+                                });
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })),
+            &mut tok_msg,
+        );
 
         // --- jede Anfrage pruefen
         let (s1, a1) = (sh.clone(), app.clone());

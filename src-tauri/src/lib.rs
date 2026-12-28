@@ -6,6 +6,12 @@
 //!   * Webviews werden erst beim ersten Seitenaufruf erzeugt (Neuer Tab / Einstellungen = 0 MB extra),
 //!   * nicht sichtbare Tabs werden vom UI geschlossen ("schlafen") und bei Bedarf neu geladen,
 //!   * es ist immer hoechstens eine Webview sichtbar.
+mod brave_import;
+mod downloads;
+mod extensions;
+mod icons;
+#[cfg(windows)]
+mod win_clip;
 mod shields;
 #[cfg(windows)]
 mod shields_win;
@@ -32,6 +38,10 @@ struct Bounds {
 /// Zuletzt vom UI gemeldeter Inhaltsbereich (logische Pixel).
 #[derive(Default)]
 struct Layout(Mutex<Bounds>);
+
+/// Gerade sichtbare Tab-Webview.
+#[derive(Default)]
+struct Shown(Mutex<Option<String>>);
 
 #[derive(Clone, Serialize)]
 struct TabEvent {
@@ -64,6 +74,7 @@ async fn tab_open(
     app: AppHandle,
     layout: State<'_, Layout>,
     shields: State<'_, Arc<Shields>>,
+    downloads: State<'_, Arc<downloads::Downloads>>,
     id: u32,
     url: String,
     x: f64,
@@ -84,18 +95,36 @@ async fn tab_open(
     let window = app.get_window("main").ok_or("Hauptfenster fehlt")?;
 
     let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
+    let (a4, a5) = (app.clone(), app.clone());
+    let dl: Arc<downloads::Downloads> = downloads.inner().clone();
+    let (dl_start, dl_end) = (dl.clone(), dl);
     let sh: Arc<Shields> = shields.inner().clone();
     let sh_page = sh.clone();
     let builder = WebviewBuilder::new(label(id), WebviewUrl::External(url))
         // Fingerprinting-Schutz laeuft vor jedem Seitenskript, auch in iframes
         .initialization_script_for_all_frames(shields::fp_script(&sh))
+        .browser_extensions_enabled(true)
+        // Downloads: in den Downloads-Ordner, Liste fuehren
+        .on_download(move |_wv, ev| {
+            match ev {
+                tauri::webview::DownloadEvent::Requested { url, destination } => {
+                    *destination = dl_start.start(&a4, url.as_str(), destination);
+                }
+                tauri::webview::DownloadEvent::Finished { url, path, success } => {
+                    dl_end.finish(&a5, url.as_str(), path.as_deref(), success);
+                }
+                _ => {}
+            }
+            true
+        })
         // Nur Webseiten erlauben, keine file:/javascript:-Navigation
         .on_navigation(move |u| {
             let ok = matches!(u.scheme(), "http" | "https" | "about");
             if ok && u.scheme() != "about" {
                 let _ = a1.emit(
                     "tab-event",
-                    TabEvent { id, url: Some(u.to_string()), title: None, loading: None },
+                    // Ladebalken sofort beim Klick starten, nicht erst wenn der Server antwortet
+                    TabEvent { id, url: Some(u.to_string()), title: None, loading: Some(true) },
                 );
             }
             ok
@@ -107,11 +136,12 @@ async fn tab_open(
                 sh_page.page_started(id, &url);
             } else {
                 sh_page.page_finished(id);
-                // Anzeigen-Platzhalter dieser Seite ausblenden
-                if let Some(css) = sh_page.cosmetic_css(&url) {
-                    let _ = wv.eval(shields::cosmetic_script(&css));
-                }
                 sh_page.emit(&a2, id, true);
+            }
+            // Anzeigen-Platzhalter schon beim ersten Inhalt ausblenden, sonst springt das Layout
+            // am Ende des Ladens; beim Fertigwerden nochmal, falls die Seite den Stil entfernt hat.
+            if let Some(css) = sh_page.cosmetic_css(&url) {
+                let _ = wv.eval(shields::cosmetic_script(&css));
             }
             let _ = a2.emit("tab-event", TabEvent { id, url: Some(url), title: None, loading: Some(loading) });
         })
@@ -140,6 +170,15 @@ async fn tab_navigate(app: AppHandle, id: u32, url: String) -> Result<(), String
 #[tauri::command]
 async fn tab_reload(app: AppHandle, id: u32) -> Result<(), String> {
     if let Some(wv) = app.get_webview(&label(id)) {
+        // Natives Neuladen wirkt sofort, auch wenn das Skript der Seite gerade beschaeftigt ist
+        #[cfg(windows)]
+        wv.with_webview(|pw| unsafe {
+            if let Ok(core) = pw.controller().CoreWebView2() {
+                let _ = core.Reload();
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        #[cfg(not(windows))]
         wv.eval("location.reload()").map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -147,19 +186,40 @@ async fn tab_reload(app: AppHandle, id: u32) -> Result<(), String> {
 
 /// Zeigt die Webview von `id` und versteckt alle anderen (`None` = alle verstecken).
 #[tauri::command]
-async fn tab_show(app: AppHandle, id: Option<u32>) -> Result<(), String> {
+async fn tab_show(app: AppHandle, shown: State<'_, Shown>, id: Option<u32>) -> Result<(), String> {
     let wanted = id.map(label);
+    *shown.0.lock().unwrap() = wanted.clone();
     for (name, wv) in app.webviews() {
         if !name.starts_with(PREFIX) {
             continue;
         }
         if Some(&name) == wanted.as_ref() {
+            save_memory(&wv, false);
             let _ = wv.show();
         } else {
             let _ = wv.hide();
+            save_memory(&wv, true);
         }
     }
     Ok(())
+}
+
+/// Unsichtbare Webviews geben Zwischenspeicher frei. Skripte, Musik und Downloads laufen normal weiter.
+fn save_memory(wv: &tauri::Webview, low: bool) {
+    #[cfg(windows)]
+    let _ = wv.with_webview(move |pw| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        use windows::core::Interface;
+        if let Ok(core) = pw.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_19>()) {
+            let _ = core.SetMemoryUsageTargetLevel(if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            });
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = (wv, low);
 }
 
 #[tauri::command]
@@ -191,14 +251,48 @@ async fn tab_layout(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct HoleArg {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    r: f64,
+}
+
+/// Popups der Oberflaeche liegen scheinbar ueber der Seite: dafuer Loecher in alle Seiten-Webviews stanzen.
+#[tauri::command]
+async fn tab_holes(app: AppHandle, holes: Vec<HoleArg>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let hs: Vec<win_clip::Hole> = holes
+            .iter()
+            .filter(|h| h.w > 0.0 && h.h > 0.0)
+            .map(|h| win_clip::Hole { x: h.x, y: h.y, w: h.w, h: h.h, r: h.r })
+            .collect();
+        for (name, wv) in app.webviews() {
+            if name.starts_with(PREFIX) {
+                let scale = wv.window().scale_factor().unwrap_or(1.0);
+                let hs = hs.clone();
+                let _ = wv.with_webview(move |pw| win_clip::apply(pw, scale, &hs));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, holes);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(Layout::default())
+        .manage(Shown::default())
         .setup(|app| {
             // Shields: Einstellungen laden, Filterlisten im Hintergrund bauen
             let sh = Shields::new(app.handle());
             app.manage(sh.clone());
+            app.manage(downloads::Downloads::new(app.handle()));
             shields::spawn_loader(app.handle().clone(), sh);
 
             // Fenster ohne Webview + UI-Webview als Kind: so duerfen Tab-Webviews darueber liegen.
@@ -211,11 +305,31 @@ pub fn run() {
                 .build()?;
             let size = window.inner_size()?;
             window.add_child(
-                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize(),
+                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize().browser_extensions_enabled(true),
                 LogicalPosition::new(0.0, 0.0),
                 size,
             )?;
+            // Installierte Chrome-Erweiterungen laden
+            #[cfg(windows)]
+            if let Some(ui) = app.get_webview("ui") {
+                extensions::load_all(app.handle(), &ui);
+            }
             Ok(())
+        })
+        // Minimiert: Speicher freigeben, beim Zurueckholen wieder normal
+        .on_window_event(|window, ev| {
+            static MINIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if let tauri::WindowEvent::Resized(_) = ev {
+                let min = window.is_minimized().unwrap_or(false);
+                if MINIMIZED.swap(min, std::sync::atomic::Ordering::Relaxed) != min {
+                    let shown = window.state::<Shown>().0.lock().unwrap().clone();
+                    for (name, wv) in window.app_handle().webviews() {
+                        // Hintergrund-Tabs bleiben auch nach dem Zurueckholen sparsam
+                        let visible = name == "ui" || Some(&name) == shown.as_ref();
+                        save_memory(&wv, min || !visible);
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             tab_open,
@@ -224,9 +338,26 @@ pub fn run() {
             tab_show,
             tab_close,
             tab_layout,
+            tab_holes,
             shields::shields_get,
             shields::shields_site,
-            shields::shields_global
+            shields::shields_global,
+            shields::stats_get,
+            icons::favicon_get,
+            downloads::downloads_list,
+            downloads::download_open,
+            downloads::download_reveal,
+            downloads::downloads_clear,
+            extensions::ext_list,
+            extensions::ext_install,
+            extensions::ext_remove,
+            brave_import::import_detect,
+            brave_import::import_brave,
+            brave_import::bookmarks_list,
+            brave_import::history_list,
+            brave_import::passwords_list,
+            brave_import::password_reveal,
+            brave_import::import_passwords_csv
         ])
         .run(tauri::generate_context!())
         .expect("Crust konnte nicht gestartet werden");

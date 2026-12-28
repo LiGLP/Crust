@@ -64,16 +64,7 @@
     <div class="shade"></div>
     <div class="shade-dark"></div>
 
-    <nav class="shortcuts" id="shortcuts">
-      <a class="tile" href="#"><span class="tile-ico" style="background:#c0392b"><b>L</b></span><span>LiGLP Studi…</span></a>
-      <a class="tile" href="#"><span class="tile-ico" style="background:#d4572f"><svg viewBox="0 0 24 24" fill="none" stroke="#ff9b7a" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg></span><span>Claude</span></a>
-      <a class="tile" href="#"><span class="tile-ico" style="background:#e5242b"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="4" fill="#fff"/><path d="M10.2 9.5l4.6 2.5-4.6 2.5z" fill="#e5242b"/></svg></span><span>YouTube</span></a>
-      <a class="tile" href="#"><span class="tile-ico" style="background:#f6821f"><svg viewBox="0 0 24 24" fill="#fff"><path d="M7 17h11a3 3 0 0 0 .4-6A5 5 0 0 0 8.8 9.6 3.8 3.8 0 0 0 7 17z"/></svg></span><span>Cloudflare</span></a>
-      <a class="tile" href="#"><span class="tile-ico" style="background:#ff5500"><svg viewBox="0 0 24 24" fill="#fff"><path d="M3 15h1v3H3zM5.5 12h1v6h-1zM8 10h1v8H8zM10.5 9h1v9h-1zM13 8.5c3-1.5 6 .5 6 3 1.7 0 3 1 3 2.7S20.700 17 19 17h-6z"/></svg></span><span>Discover th…</span></a>
-      <a class="tile" href="#"><span class="tile-ico" style="background:#4455c9"><b>L</b></span><span>LiGLP Studi…</span></a>
-      <a class="tile" href="#"><span class="tile-ico" style="background:#5865f2"><svg viewBox="0 0 24 24" fill="#fff"><path d="M18.5 6.5A14 14 0 0 0 15 5.400l-.5 1a12 12 0 0 0-5 0l-.5-1a14 14 0 0 0-3.500 1.100C3.300 9.800 2.700 13 3 16.200a14 14 0 0 0 4.300 2.200l1-1.500a9 9 0 0 1-1.500-.7l.4-.3a10 10 0 0 0 8.600 0l.4.300a9 9 0 0 1-1.500.7l1 1.500a14 14 0 0 0 4.300-2.200c.4-3.700-.6-6.900-2.500-9.700zM9.300 14.200c-.8 0-1.400-.7-1.400-1.600s.6-1.600 1.400-1.600 1.400.7 1.400 1.600-.6 1.600-1.400 1.600zm5.400 0c-.8 0-1.400-.7-1.400-1.600s.6-1.600 1.400-1.600 1.400.7 1.400 1.600-.6 1.600-1.400 1.600z"/></svg></span><span>Discord</span></a>
-    </nav>
-    <div class="dots" id="dots"><i class="on"></i><i></i></div>
+    <nav class="shortcuts" id="shortcuts" aria-label="Favoriten"></nav>
 
     <form class="search" id="searchForm" autocomplete="off">
       <img class="logo" src="crust.png" alt="Crust">
@@ -86,9 +77,9 @@
     <section class="stats" id="stats">
       <h3>STATISTIKEN</h3>
       <div class="stat-row">
-        <div><strong class="orange" data-count="84014" data-dec="0">0</strong><small>Tracker &amp; Werbung blockiert</small></div>
-        <div><strong data-count="1.22" data-dec="2">0</strong><em>GB</em><small>Bandbreite gespart</small></div>
-        <div><strong data-count="1.2" data-dec="1">0</strong><em>Stunden</em><small>Zeit gespart</small></div>
+        <div title="Anzahl der Anfragen, die Shields seit der Installation blockiert hat"><strong class="orange" id="stBlocked">0</strong><small>Tracker &amp; Werbung blockiert</small></div>
+        <div title="Geschätzt: Durchschnittsgröße je blockierter Anfrage (Skript, Bild, Video …)"><strong id="stBytes">0</strong><em id="stBytesU">MB</em><small>Bandbreite gespart (geschätzt)</small></div>
+        <div title="Geschätzt: 50 ms je blockierter Anfrage"><strong id="stTime">0</strong><em id="stTimeU">Min.</em><small>Zeit gespart (geschätzt)</small></div>
       </div>
     </section>
   </section>
@@ -146,15 +137,16 @@
 <div class="popups" id="popups">
 
   <!-- Erweiterungen -->
-  <div class="popup" id="pExt" style="width:320px">
+  <div class="popup" id="pExt" style="width:340px">
     <div class="p-head"><h3>Erweiterungen</h3><button class="p-x" data-close>✕</button></div>
-    <div class="p-sec"><b>Kein Zugriff erforderlich</b><p>Diese Erweiterungen funktionieren, ohne Daten dieser Website abzurufen oder zu verändern.</p></div>
-    <ul class="ext-list">
-      <li><span class="ext-ico" style="color:#ff6a3d"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg></span><span class="ext-name">Claude</span><button class="pin"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7M4 4l16 16"/></svg></button><button class="dots3">⋮</button></li>
-      <li><span class="ext-ico" style="color:#aaa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="10" r="2.500"/><path d="M7.500 17c1.500-3 7.500-3 9 0"/></svg></span><span class="ext-name dim">InsensitiveX</span><button class="pin"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7M4 4l16 16"/></svg></button><button class="dots3">⋮</button></li>
-      <li><span class="ext-ico" style="color:#ff5a5a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M9 9h6M12 9v6"/></svg></span><span class="ext-name">Screenshot in Text</span><button class="pin"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7M4 4l16 16"/></svg></button><button class="dots3">⋮</button></li>
-    </ul>
-    <button class="p-foot" data-toast="Erweiterungen verwalten"><svg class="ic" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2 2M16.400 16.400l2 2M18.400 5.600l-2 2M7.600 16.400l-2 2"/></svg>Erweiterungen verwalten</button>
+    <button class="ext-store" id="extStore"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.500"/><path d="M12 8.500h8M8.500 14l-4-7M15.500 14l-4 7"/></svg><span><b>Chrome Web Store öffnen</b><small>Erweiterung suchen und mit „In Crust installieren“ hinzufügen</small></span></button>
+    <ul class="ext-list" id="extList"></ul>
+    <form class="ext-add" id="extAdd" autocomplete="off">
+      <input id="extInput" type="text" placeholder="Oder Link / ID direkt einfügen" spellcheck="false">
+      <button type="submit" id="extBtn">Hinzufügen</button>
+    </form>
+    <p class="ext-msg" id="extMsg" hidden></p>
+    <p class="ext-note">Läuft wie in Chrome (Hintergrund- und Seitenskripte). Das Toolbar-Fenster einer Erweiterung kann Crust noch nicht anzeigen.</p>
   </div>
 
   <!-- Crust Shields -->
@@ -177,19 +169,10 @@
   </div>
 
   <!-- Downloads -->
-  <div class="popup" id="pDl" style="width:330px">
-    <div class="p-head"><h3>Aktueller Downloadverlauf</h3><button class="p-x round" data-close>✕</button></div>
-    <ul class="dl-list">
-      <li><i class="f img"></i><div><b>crustlogo.png</b><small>1.485 KB • vor 2 Minuten</small></div></li>
-      <li><i class="f crust"></i><div><b>crust-logo-sans-text.webp</b><small>26,8 KB • vor 6 Minuten</small></div></li>
-      <li><i class="f jpg"></i><div><b>jonakoh-_-A5nZJ39zyzA-unsplash.jpg</b><small>2,0 MB • vor 10 Minuten</small></div></li>
-      <li><i class="f zip"></i><div><b>m1151-hmmwv-lras3.zip</b><small>43,5 MB • vor 10 Stunden</small></div></li>
-      <li><i class="f img"></i><div><b>btf_logo_tuer.png</b><small>82,2 KB • vor 10 Stunden</small></div></li>
-      <li><i class="f img"></i><div><b>btf_schriftzug_seite.png</b><small>39,1 KB • vor 10 Stunden</small></div></li>
-      <li><i class="f img"></i><div><b>btf_nummern.png</b><small>35,8 KB • vor 10 Stunden</small></div></li>
-      <li><i class="f img"></i><div><b>btf_dachnummer.png</b><small>63,3 KB • vor 10 Stunden</small></div></li>
-    </ul>
-    <button class="p-foot between" data-toast="Downloadverlauf">Vollständiger Downloadverlauf<svg class="ic" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg></button>
+  <div class="popup" id="pDl" style="width:340px">
+    <div class="p-head"><h3>Downloads</h3><button class="p-x round" data-close>✕</button></div>
+    <ul class="dl-list" id="dlList"></ul>
+    <button class="p-foot between" id="dlClear">Liste leeren<svg class="ic" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/></svg></button>
   </div>
 
   <!-- Hauptmenü -->
@@ -197,7 +180,18 @@
   <div class="popup submenu" id="pSub"></div>
 </div>
 
-<div class="toast" id="toast"></div>
+  <!-- Favorit anlegen / bearbeiten -->
+  <div class="dlg-back" id="tileDlg" hidden>
+    <form class="dlg" id="tileForm" autocomplete="off">
+      <h4 id="tileDlgTitle">Favorit hinzufügen</h4>
+      <label>Name<input id="tileName" type="text" maxlength="40" placeholder="Optional – sonst der Seitenname"></label>
+      <label>Adresse<input id="tileUrl" type="text" placeholder="z. B. github.com" spellcheck="false" required></label>
+      <p class="dlg-err" id="tileErr" hidden></p>
+      <div class="dlg-btns"><button type="button" id="tileCancel">Abbrechen</button><button type="submit" class="primary">Speichern</button></div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
 
 <script src="script.js"></script>
 </body>

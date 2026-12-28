@@ -104,7 +104,7 @@ body[data-view=private] #v-private { display: block; }
   white-space: nowrap;
   overflow: visible;
 }
-.tile span:last-child { width: 80px; text-align: center; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+.tile .tl { width: 80px; text-align: center; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
 .tile-ico {
   width: 56px; height: 56px;
   display: grid; place-items: center;
@@ -112,7 +112,34 @@ body[data-view=private] #v-private { display: block; }
   box-shadow: 0 4px 14px rgba(0,0,0,.45);
   transition: transform .25s var(--ease), box-shadow .25s;
 }
+.tile { position: relative; cursor: pointer; }
+.tile-ico { position: relative; }
 .tile-ico b { font-size: 26px; font-weight: 700; color: #fff; }
+.tile-ico img { width: 34px; height: 34px; object-fit: contain; border-radius: 6px; }
+.tile-ico.photo img { width: 100%; height: 100%; border-radius: 16px; object-fit: cover; }
+.tile-ico.light { background: #f2f2f4 !important; }
+.tile-ico.light b { display: none; }
+.tile-ico.light.photo { background: transparent !important; }
+.t-act { position: absolute; top: -6px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: rgba(20,20,22,.92); color: #fff; font-size: 11px; line-height: 20px; opacity: 0; transform: scale(.7); transition: opacity .15s, transform .15s; cursor: pointer; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
+.t-act svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.t-act:hover { background: #3a3a3f; }
+.t-x { right: -4px; } .t-e { left: -4px; }
+.tile:hover .t-act, .tile:focus-within .t-act { opacity: 1; transform: none; }
+.tile.add .tile-ico { background: rgba(255,255,255,.14); border: 1.5px dashed rgba(255,255,255,.5); box-shadow: none; backdrop-filter: none; }
+.tile.add .tile-ico svg { width: 24px; height: 24px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; }
+.tile.add:hover .tile-ico { background: rgba(255,255,255,.24); }
+.dlg-back { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(0,0,0,.45); }
+.dlg-back[hidden] { display: none; }
+.dlg { width: 360px; max-width: calc(100% - 32px); background: #232326; color: #ececf0; border: 1px solid #3d3d42; border-radius: 16px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,.6); display: grid; gap: 12px; }
+.dlg h4 { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+.dlg label { display: grid; gap: 5px; font-size: 12px; color: #b4b4ba; }
+.dlg input { background: #1a1a1d; color: #fff; border: 1px solid #47474d; border-radius: 9px; padding: 9px 11px; font: inherit; font-size: 13.5px; outline: none; }
+.dlg input:focus { border-color: #8f86ff; }
+.dlg-err { color: #ff8d8d; font-size: 12px; }
+.dlg-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.dlg-btns button { border: 0; border-radius: 999px; padding: 8px 16px; font: inherit; font-size: 13px; font-weight: 500; background: #38383d; color: #fff; cursor: pointer; }
+.dlg-btns button.primary { background: #6b5ce7; }
+.dlg-btns button:hover { filter: brightness(1.15); }
 .tile-ico svg { width: 28px; height: 28px; }
 .tile:hover .tile-ico { transform: translateY(-4px) scale(1.06); box-shadow: 0 10px 22px rgba(0,0,0,.55); }
 

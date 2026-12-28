@@ -23,7 +23,7 @@ adblock = { version = "0.13", default-features = false, features = ["embedded-do
 # Anfragen im WebView2 abfangen (nur Windows)
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = "0.62"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography", "Win32_System_LibraryLoader"] }
 
 # Kleinere Binary = weniger Arbeitsspeicher
 [profile.release]
@@ -32,6 +32,18 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Prueft jede Anfrage einer Seite: hier zaehlt Tempo mehr als Dateigroesse
+[profile.release.package.adblock]
+opt-level = 3
+[profile.release.package.regex-automata]
+opt-level = 3
+[profile.release.package.aho-corasick]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.url]
+opt-level = 3
 
 # Auch im Dev-Modus flott: Abhaengigkeiten optimiert, eigener Code leicht optimiert
 [profile.dev]

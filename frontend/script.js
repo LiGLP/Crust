@@ -75,14 +75,14 @@ function render(state) {
     if (REAL) $('#siteSub').textContent = 'Seite wird geladen…'; else $('#siteSub').textContent = state.query ? `Suchergebnisse für „${state.query}“ · simulierte Webseite` : 'Simulierte Webseite · hier würde der Inhalt stehen';
   }
   if (state.view === 'private') startTor();
-  if (state.view === 'newtab') { resetSearch(); }
+  if (state.view === 'newtab') { resetSearch(); if (typeof loadStats === 'function') loadStats(); }
   renderTabs();
   syncContent();
 }
 function go(state) { hist.splice(hi + 1); hist.push(state); hi++; render(state); closePopups(); }
 $('#btnBack').onclick = () => { if (hi > 0) render(hist[--hi]); };
 $('#btnFwd').onclick = () => { if (hi < hist.length - 1) render(hist[++hi]); };
-$('#btnReload').onclick = () => { if (REAL && hist[hi].view === 'site' && active.live) enqueue(() => invoke('tab_reload', { id: active.id })); else render(hist[hi]); };
+$('#btnReload').onclick = () => { if (REAL && hist[hi].view === 'site' && active.live) { setLoading(active, false); void document.body.offsetWidth; setLoading(active, true); enqueue(() => invoke('tab_reload', { id: active.id })); } else render(hist[hi]); };
 const homeState = () => ({ view: privateMode ? 'private' : 'newtab' });
 
 function navigate(value) {
@@ -119,6 +119,8 @@ function openPopup(id, anchor) {
   const was = $('#' + id).classList.contains('open'); closePopups(); if (was) return;
   const p = $('#' + id);
   if (id === 'pShield') fillShield();
+  if (id === 'pExt') { extMsg(''); loadExtensions(); }
+  if (id === 'pDl') renderDownloads();
   const r = anchor.getBoundingClientRect();
   const right = Math.max(10, innerWidth - r.right - (anchor.classList.contains('shield') ? 150 : 8));
   p.style.right = right + 'px'; p.classList.add('open'); syncContent();
@@ -267,17 +269,152 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { closePopup
 nt.addEventListener('mousedown', e => { if (!sForm.contains(e.target)) { sIn.blur(); resetSearch(); } });
 sForm.addEventListener('submit', e => { e.preventDefault(); navigate(sIn.value); });
 
-/* Statistik */
-$$('[data-count]').forEach(el => {
-  const target = parseFloat(el.dataset.count), dec = +el.dataset.dec;
-  const fmt = n => n.toLocaleString('de-DE', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+/* Statistik: echte Werte aus dem Rust-Backend (seit der Installation, auf der Platte gespeichert) */
+const shown = { blocked: 0, bytes: 0, ms: 0 };
+function animateNum(el, from, to, fmt) {
+  if (from === to) { el.textContent = fmt(to); return; }
   const t0 = performance.now();
-  (function tick(t) { const p = Math.min((t - t0) / 1400, 1); el.textContent = fmt(target * (1 - Math.pow(1 - p, 4))); if (p < 1) requestAnimationFrame(tick); })(t0);
+  (function tick(t) { const p = Math.min((t - t0) / 1100, 1); el.textContent = fmt(from + (to - from) * (1 - Math.pow(1 - p, 4))); if (p < 1) requestAnimationFrame(tick); })(t0);
+}
+const nf = (dec = 0) => n => n.toLocaleString('de-DE', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+function bytesUnit(b) { return b >= 1e9 ? ['GB', 1e9, 2] : b >= 1e6 ? ['MB', 1e6, 1] : ['KB', 1e3, 0]; }
+function timeUnit(ms) { return ms >= 3600e3 ? ['Stunden', 3600e3, 1] : ms >= 60e3 ? ['Min.', 60e3, 0] : ['Sek.', 1e3, 0]; }
+async function loadStats() {
+  let st = null;
+  try { st = REAL ? await invoke('stats_get') : null; } catch (e) { console.warn('stats:', e); }
+  st = st || { blocked: 0, bytes: 0, ms: 0 };
+  const bu = bytesUnit(st.bytes), tu = timeUnit(st.ms);
+  $('#stBytesU').textContent = bu[0]; $('#stTimeU').textContent = tu[0];
+  animateNum($('#stBlocked'), shown.blocked, st.blocked, nf(0));
+  animateNum($('#stBytes'), shown.bytes / bu[1], st.bytes / bu[1], nf(bu[2]));
+  animateNum($('#stTime'), shown.ms / tu[1], st.ms / tu[1], nf(tu[2]));
+  Object.assign(shown, st);
+}
+loadStats();
+
+/* Favoriten: selbst anlegen, bearbeiten, loeschen; Favicons holt das Rust-Backend direkt von der Seite */
+const TILE_KEY = 'crust.tiles.v1', MAX_TILES = 10;
+const DEFAULT_TILES = [['https://liglp.com', 'LiGLP'], ['https://claude.ai', 'Claude'], ['https://www.youtube.com', 'YouTube'], ['https://www.cloudflare.com', 'Cloudflare'], ['https://soundcloud.com', 'SoundCloud'], ['https://discord.com', 'Discord']].map(([url, title]) => ({ url, title }));
+let tiles = (() => {
+  try { const t = JSON.parse(localStorage.getItem(TILE_KEY)); if (Array.isArray(t)) return t.filter(x => x && typeof x.url === 'string').slice(0, MAX_TILES); } catch {}
+  return DEFAULT_TILES.map(x => ({ ...x }));
+})();
+const saveTiles = () => { try { localStorage.setItem(TILE_KEY, JSON.stringify(tiles)); } catch {} };
+const tileHost = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+function tileName(host) {
+  const p = host.split('.'); let n = p.length > 1 ? p[p.length - 2] : p[0];
+  if (p.length > 2 && n.length <= 3 && p[p.length - 1].length <= 3) n = p[p.length - 3];
+  return n.charAt(0).toUpperCase() + n.slice(1);
+}
+function normalizeUrl(v) {
+  v = v.trim(); if (!v) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = 'https://' + v;
+  let u; try { u = new URL(v); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || !(u.hostname.includes('.') || u.hostname === 'localhost')) return null;
+  return u.href;
+}
+const iconCache = new Map();
+function getIcon(host) {
+  if (!iconCache.has(host)) iconCache.set(host, (REAL ? invoke('favicon_get', { host }).catch(() => null) : Promise.resolve('https://' + host + '/favicon.ico')));
+  return iconCache.get(host);
+}
+const hue = h => { let x = 7; for (const c of h) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 360; };
+const SVG_X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const SVG_EDIT = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.500 6.500l4 4"/></svg>';
+function renderTiles() {
+  const box = $('#shortcuts');
+  box.innerHTML = tiles.map((t, i) => {
+    const host = tileHost(t.url) || t.url, label = t.title || tileName(host);
+    return `<a class="tile" data-i="${i}" href="${escHtml(t.url)}" title="${escHtml(t.url)}"><span class="tile-ico" style="background:hsl(${hue(host)} 48% 40%)"><b>${escHtml(label.charAt(0).toUpperCase())}</b></span><span class="tl">${escHtml(label)}</span><button type="button" class="t-act t-e" aria-label="Bearbeiten" title="Bearbeiten">${SVG_EDIT}</button><button type="button" class="t-act t-x" aria-label="Entfernen" title="Entfernen">${SVG_X}</button></a>`;
+  }).join('') + (tiles.length < MAX_TILES ? '<a class="tile add" id="tileAdd" href="#" title="Favorit hinzufügen"><span class="tile-ico"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="tl">Hinzufügen</span></a>' : '');
+  $$('.tile[data-i]', box).forEach(el => {
+    const host = tileHost(tiles[+el.dataset.i].url); if (!host) return;
+    getIcon(host).then(d => {
+      if (!d || !el.isConnected) return;
+      const ico = $('.tile-ico', el), img = new Image(); img.alt = ''; img.referrerPolicy = 'no-referrer';
+      img.onload = () => { if (!el.isConnected) return; ico.classList.add('light'); if (img.naturalWidth >= 96 && !d.startsWith('data:image/svg')) ico.classList.add('photo'); ico.appendChild(img); };
+      img.src = d;
+    });
+  });
+}
+const tileDlg = $('#tileDlg'); let tileEdit = -1;
+function openTileDlg(i) {
+  tileEdit = i; $('#tileDlgTitle').textContent = i >= 0 ? 'Favorit bearbeiten' : 'Favorit hinzufügen';
+  $('#tileName').value = i >= 0 ? tiles[i].title || '' : ''; $('#tileUrl').value = i >= 0 ? tiles[i].url : ''; $('#tileErr').hidden = true;
+  tileDlg.hidden = false; setTimeout(() => $('#tileUrl').focus(), 30);
+}
+const closeTileDlg = () => { tileDlg.hidden = true; };
+$('#shortcuts').addEventListener('click', e => {
+  const tile = e.target.closest('.tile'); if (!tile) return;
+  e.preventDefault();
+  if (tile.id === 'tileAdd') { openTileDlg(-1); return; }
+  const i = +tile.dataset.i;
+  if (e.target.closest('.t-x')) { tiles.splice(i, 1); saveTiles(); renderTiles(); return; }
+  if (e.target.closest('.t-e')) { openTileDlg(i); return; }
+  navigate(tiles[i].url);
 });
+$('#tileCancel').onclick = closeTileDlg;
+tileDlg.addEventListener('mousedown', e => { if (e.target === tileDlg) closeTileDlg(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !tileDlg.hidden) closeTileDlg(); });
+$('#tileForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const url = normalizeUrl($('#tileUrl').value), title = $('#tileName').value.trim();
+  if (!url) { const er = $('#tileErr'); er.textContent = 'Das ist keine gültige Adresse (z. B. github.com).'; er.hidden = false; return; }
+  if (tileEdit >= 0) tiles[tileEdit] = { url, title }; else if (tiles.length < MAX_TILES) tiles.push({ url, title });
+  saveTiles(); closeTileDlg(); renderTiles();
+});
+renderTiles();
+
+/* ---------- Downloads (echt: Rust speichert die Liste, Dateien liegen im Downloads-Ordner) ---------- */
+let dlItems = [];
+const fmtSize = b => b >= 1e9 ? (b / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' GB' : b >= 1e6 ? (b / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(b / 1e3)).toLocaleString('de-DE') + ' KB';
+function ago(t) {
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return 'gerade eben'; if (s < 3600) return `vor ${Math.floor(s / 60)} Min.`; if (s < 86400) return `vor ${Math.floor(s / 3600)} Std.`; return `vor ${Math.floor(s / 86400)} Tagen`;
+}
+const dlKind = n => { const e = (n.split('.').pop() || '').toLowerCase(); return /^(png|gif|webp|svg|bmp|ico)$/.test(e) ? 'img' : /^(jpe?g)$/.test(e) ? 'jpg' : /^(zip|rar|7z|gz|tar)$/.test(e) ? 'zip' : 'crust'; };
+function renderDownloads() {
+  $('#dlList').innerHTML = dlItems.length ? dlItems.map(i => `<li data-id="${i.id}" class="${i.state}"><i class="f ${dlKind(i.name)}"></i><div><b title="${escHtml(i.name)}">${escHtml(i.name)}</b><small>${i.state === 'running' ? 'Wird heruntergeladen…' : i.state === 'failed' ? 'Fehlgeschlagen' : fmtSize(i.bytes) + ' • ' + ago(i.time)}</small>${i.state === 'running' ? '<div class="dl-bar"></div>' : ''}</div>${i.state === 'done' ? '<button class="dl-show" data-show title="Im Ordner anzeigen"><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg></button>' : ''}</li>`).join('') : '<li class="dl-empty">Noch keine Downloads.</li>';
+  $('#dlClear').hidden = !dlItems.length;
+}
+function onDownload(it) {
+  const k = dlItems.findIndex(x => x.id === it.id);
+  if (k >= 0) dlItems[k] = it; else dlItems.unshift(it);
+  renderDownloads();
+  if (it.state === 'running' && !$('#pDl').classList.contains('open')) { closePopups(); openPopup('pDl', $('[data-popup=pDl]')); }
+}
+$('#dlList').addEventListener('click', e => {
+  const li = e.target.closest('li[data-id]'); if (!li) return;
+  const id = +li.dataset.id, it = dlItems.find(x => x.id === id); if (!it || it.state !== 'done') return;
+  invoke(e.target.closest('[data-show]') ? 'download_reveal' : 'download_open', { id }).catch(err => toast(String(err), true));
+});
+$('#dlClear').onclick = () => { dlItems = dlItems.filter(i => i.state === 'running'); renderDownloads(); invoke('downloads_clear').catch(() => {}); };
+if (REAL) invoke('downloads_list').then(l => { dlItems = l || []; renderDownloads(); }).catch(() => {}); else renderDownloads();
+
+/* ---------- Chrome-Erweiterungen (Installation aus dem Web Store, Rust entpackt und laedt sie) ---------- */
+async function loadExtensions() {
+  let list = []; try { list = REAL ? (await invoke('ext_list')) || [] : []; } catch (e) { console.warn(e); }
+  $('#extList').innerHTML = list.length ? list.map(x => `<li data-id="${x.id}"><span class="ext-ico">${x.icon ? `<img src="${x.icon}" alt="">` : escHtml(x.name.charAt(0).toUpperCase())}</span><span class="ext-meta"><b title="${escHtml(x.description)}">${escHtml(x.name)}</b><small>Version ${escHtml(x.version)}</small></span><button class="ext-rm" data-rm>Entfernen</button></li>`).join('') : '<li class="ext-empty">Noch keine Erweiterungen installiert.</li>';
+}
+const extMsg = (t, ok) => { const m = $('#extMsg'); m.textContent = t || ''; m.hidden = !t; m.classList.toggle('ok', !!ok); };
+$('#extAdd').addEventListener('submit', async e => {
+  e.preventDefault(); const v = $('#extInput').value.trim(); if (!v) return;
+  const btn = $('#extBtn'); btn.disabled = true; btn.textContent = 'Lädt…'; extMsg('');
+  try { await invoke('ext_install', { input: v }); $('#extInput').value = ''; extMsg('Installiert und aktiviert. Seiten neu laden, damit sie wirkt.', true); await loadExtensions(); }
+  catch (err) { extMsg(String(err)); }
+  btn.disabled = false; btn.textContent = 'Hinzufügen';
+});
+$('#extList').addEventListener('click', async e => {
+  const li = e.target.closest('li[data-id]'); if (!li || !e.target.closest('[data-rm]')) return;
+  try { await invoke('ext_remove', { id: li.dataset.id }); extMsg('Entfernt. Die Erweiterung ist bis zum Neustart von Crust noch aktiv.', true); await loadExtensions(); } catch (err) { extMsg(String(err)); }
+});
+$('#extStore').onclick = () => { closePopups(); newTab(); navigate('https://chromewebstore.google.com/category/extensions'); };
+loadExtensions();
 
 /* ---------- Einstellungen ---------- */
 const NAV = [['start', 'start', 'Start'], ['darstellung', 'paint', 'Darstellung'], ['inhalte', 'content', 'Inhalte'], ['schutz', 'shield', 'Schutz'],
   ['privacy', 'lock', 'Datenschutz und Sicherheit'], ['web3', 'wallet', 'Web3'], ['sync', 'sync', 'Sync'], ['suche', 'find', 'Suchmaschine'], ['erw', 'puzzle', 'Erweiterungen'], '-',
+  ['import', 'sync', 'Aus Brave importieren'], ['verlauf', 'hist', 'Verlauf'], ['lesezeichen', 'book', 'Lesezeichen'],
   ['autofill', 'list', 'Autofill und Passwörter'], ['sprachen', 'lang', 'Sprachen'], ['downloads', 'dl', 'Downloads'], ['access', 'access', 'Bedienungshilfen'], ['system', 'gear', 'System'], ['reset', 'reset', 'Einstellungen zurücksetzen']];
 $('#setNav').innerHTML = NAV.map(n => n === '-' ? '<hr>' : `<button data-p="${n[0]}">${ic(n[1])}${n[2]}</button>`).join('');
 $('#setNav').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) go({ view: 'settings', page: b.dataset.p }); });
@@ -288,10 +425,18 @@ const gsel = (label, key, opts) => `<div class="s-row"><div>${label}</div><selec
 const toggleState = { count: true, js: false, fp: true, cookies: true, forget: false, contact: true, fb: true, tw: true };
 let startMode = 'last', ntShows = 'Instrumententafel';
 const PAGES = {
+  import: () => `<h2>Aus Brave importieren</h2>
+    <div class="s-card" id="impBox"><div class="s-desc"><p>Crust liest die Daten deines Brave-Profils auf diesem Rechner. Nichts wird hochgeladen, Brave bleibt unverändert.</p></div><div class="s-row"><div id="impProfiles">Suche Brave…</div></div></div>`,
+  verlauf: () => `<h2>Verlauf</h2><div class="s-card"><div class="s-row"><input id="histQ" class="s-input" type="search" placeholder="Verlauf durchsuchen" spellcheck="false"></div><ul class="data-list" id="histList"></ul></div>`,
+  lesezeichen: () => `<h2>Lesezeichen</h2><div class="s-card"><ul class="data-list" id="bmList"></ul></div>`,
+  autofill: () => `<h2>Passwörter</h2>
+    <div class="s-card"><div class="s-desc"><p>Passwörter bleiben mit deinem Windows-Konto verschlüsselt auf diesem Rechner. Brave schützt seine Passwörter so, dass nur Brave sie lesen kann. Exportiere sie dort als CSV (Einstellungen › Passwörter › Passwörter exportieren) und importiere die Datei hier.</p></div>
+      <div class="s-row"><div id="pwMsg">CSV aus Brave importieren</div><button class="btn-pri" id="pwImport">Datei wählen…</button><input type="file" id="pwFile" accept=".csv,text/csv" hidden></div>
+      <ul class="data-list" id="pwList"></ul></div>`,
   start: () => `
     <div class="s-card"><div class="s-top"><img src="crust.png" alt=""><div><b>Melden Sie sich an oder erstellen Sie ein Crust-Konto</b>Mit einem Crust-Konto können Sie Ihre E-Mail-Aliase erstellen und verwalten. <a href="#" style="color:#9aa0ff">Mehr erfahren</a></div><button class="btn-pri" data-toast="Anmelden">Loslegen</button></div>
       <div class="s-row click" data-toast="Profilname"><div>Profilname und -symbol</div>${ic('chev', 'go')}</div>
-      <div class="s-row click" data-toast="Import"><div>Lesezeichen und Einstellungen importieren</div>${ic('chev', 'go')}</div>
+      <div class="s-row click" data-go="import"><div>Lesezeichen und Einstellungen importieren</div>${ic('chev', 'go')}</div>
       <div class="s-row"><div>Crust ist dein Standardbrowser</div></div>
       <div class="s-row"><div>Crust ist bereits angeheftet.</div></div>
       <div class="s-row" style="display:block;padding-bottom:0"><div>Beim Start</div>
@@ -312,11 +457,68 @@ const PAGES = {
     <h2>Social-Media-Sperrung</h2>
     <div class="s-card">${tog('fb', 'Facebook-Anmeldungen und eingebettete Posts erlauben', '', toggleState.fb)}${tog('tw', 'Eingebettete Tweets von X (ehemals Twitter) erlauben', '', toggleState.tw)}</div>`
 };
+/* Daten-Seiten der Einstellungen (echte Daten aus dem Rust-Backend) */
+const fmtDay = t => t ? new Date(t).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+const hostLabel = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+const dataRow = (url, title, sub) => `<li data-url="${escHtml(url)}"><b>${escHtml(title || hostLabel(url))}</b><small>${escHtml(sub || url)}</small></li>`;
+const AFTER = {
+  async import() {
+    const box = $('#impProfiles'); let profiles = [];
+    try { profiles = REAL ? (await invoke('import_detect')) || [] : []; } catch (e) { box.textContent = String(e); return; }
+    if (!profiles.length) { box.innerHTML = 'Brave wurde auf diesem Rechner nicht gefunden.'; return; }
+    box.outerHTML = `<div style="width:100%"><label class="imp-line">Profil <select id="impProfile" class="s-native">${profiles.map(p => `<option value="${escHtml(p.dir)}">${escHtml(p.name)}</option>`).join('')}</select></label>
+      <label class="imp-chk"><input type="checkbox" value="history" checked> Verlauf</label>
+      <label class="imp-chk"><input type="checkbox" value="bookmarks" checked> Lesezeichen</label>
+      <label class="imp-chk"><input type="checkbox" value="passwords" checked> Passwörter <small>(Brave verschlüsselt sie geschützt – wenn nötig, siehe CSV-Import unter „Autofill und Passwörter“)</small></label>
+      <label class="imp-chk"><input type="checkbox" value="cookies"> Cookies / angemeldete Sitzungen <small>(Brave muss dafür geschlossen sein)</small></label>
+      <p id="impMsg" class="imp-msg" hidden></p>
+      <button class="btn-pri" id="impGo" style="margin-top:12px">Importieren</button></div>`;
+    $('#impGo').onclick = async () => {
+      const what = $$('.imp-chk input:checked').map(i => i.value); if (!what.length) return;
+      const b = $('#impGo'), m = $('#impMsg'); b.disabled = true; b.textContent = 'Importiere…'; m.hidden = true;
+      try {
+        const r = await invoke('import_brave', { profile: $('#impProfile').value, what });
+        const parts = [];
+        if (what.includes('history')) parts.push(`${r.history.toLocaleString('de-DE')} Verlaufseinträge`);
+        if (what.includes('bookmarks')) parts.push(`${r.bookmarks} Lesezeichen`);
+        if (what.includes('passwords')) parts.push(`${r.passwords} Passwörter`);
+        if (what.includes('cookies')) parts.push(`${r.cookies} Cookies`);
+        let t = 'Importiert: ' + parts.join(', ') + '.';
+        if (r.skipped) t += ` ${r.skipped} Einträge sind durch Braves App-Bound-Verschlüsselung geschützt und konnten nicht gelesen werden.`;
+        if (r.errors.length) t += ' ' + r.errors.join(' ');
+        m.textContent = t; m.hidden = false; m.classList.toggle('err', !!r.errors.length);
+      } catch (e) { m.textContent = String(e); m.hidden = false; m.classList.add('err'); }
+      b.disabled = false; b.textContent = 'Importieren';
+    };
+  },
+  async verlauf() {
+    const draw = async () => { const l = REAL ? await invoke('history_list', { query: $('#histQ').value, limit: 200 }) : [];
+      $('#histList').innerHTML = l.length ? l.map(h => dataRow(h.url, h.title, hostLabel(h.url) + ' • ' + fmtDay(h.last))).join('') : '<li class="dl-empty">Kein Verlauf. Importiere ihn aus Brave.</li>'; };
+    let t; $('#histQ').oninput = () => { clearTimeout(t); t = setTimeout(draw, 200); }; draw();
+  },
+  async lesezeichen() {
+    const l = REAL ? await invoke('bookmarks_list') : [];
+    $('#bmList').innerHTML = l.length ? l.map(b => dataRow(b.url, b.title, (b.folder ? b.folder + ' • ' : '') + hostLabel(b.url))).join('') : '<li class="dl-empty">Keine Lesezeichen. Importiere sie aus Brave.</li>';
+  },
+  async autofill() {
+    const draw = async () => { const l = REAL ? await invoke('passwords_list') : [];
+      $('#pwList').innerHTML = l.length ? l.map(p => `<li data-pw="${p.index}"><b>${escHtml(hostLabel(p.origin))}</b><small>${escHtml(p.user)}</small><span class="pw-val"></span><button class="pw-show">Anzeigen</button></li>`).join('') : '<li class="dl-empty">Noch keine Passwörter gespeichert.</li>'; };
+    $('#pwImport').onclick = () => $('#pwFile').click();
+    $('#pwFile').onchange = async e => { const f = e.target.files[0]; if (!f) return;
+      try { const n = await invoke('import_passwords_csv', { text: await f.text() }); $('#pwMsg').textContent = `${n} Passwörter importiert. Lösche die CSV-Datei jetzt, sie enthält die Passwörter im Klartext.`; draw(); } catch (err) { $('#pwMsg').textContent = String(err); } };
+    $('#pwList').onclick = async e => { const li = e.target.closest('li[data-pw]'); if (!li || !e.target.closest('.pw-show')) return;
+      const v = $('.pw-val', li), btn = e.target.closest('.pw-show');
+      if (v.textContent) { v.textContent = ''; btn.textContent = 'Anzeigen'; return; }
+      try { v.textContent = await invoke('password_reveal', { index: +li.dataset.pw }); btn.textContent = 'Verbergen'; setTimeout(() => { v.textContent = ''; btn.textContent = 'Anzeigen'; }, 15000); } catch (err) { toast(String(err), true); } };
+    draw();
+  }
+};
 function renderSettings(page) {
   $$('#setNav button').forEach(b => b.classList.toggle('on', b.dataset.p === page));
   const c = $('#setContent'); c.style.animation = 'none'; void c.offsetWidth; c.style.animation = '';
   c.innerHTML = PAGES[page] ? PAGES[page]() : `<h2>${NAV.find(n => n[0] === page)[2]}</h2><p class="ph">Diese Einstellungen folgen noch.</p>`;
   c.style.zoom = zoom / 100;
+  if (AFTER[page]) AFTER[page]().catch(e => console.warn(e));
 }
 $('#setContent').addEventListener('change', e => {
   const g = e.target.dataset.g; if (g) { if (REAL) setGlobal({ [g]: +e.target.value }); return; }
@@ -325,6 +527,8 @@ $('#setContent').addEventListener('change', e => {
   if (t === 'count') { shieldsGlobal.count = e.target.checked; updateShield(hist[hi], hist[hi].view); }
 });
 $('#setContent').addEventListener('click', e => {
+  const go_ = e.target.closest('[data-go]'); if (go_) { go({ view: 'settings', page: go_.dataset.go }); return; }
+  const dli = e.target.closest('.data-list li[data-url]'); if (dli) { navigate(dli.dataset.url); return; }
   const r = e.target.closest('[data-r]'); if (r) { startMode = r.dataset.r; $$('.radio').forEach(x => x.classList.toggle('on', x === r)); }
 });
 
@@ -391,11 +595,38 @@ function tabInfo(t) {
 }
 function renderTabs() {
   if (active) active.hi = hi;
-  $('#tabs').innerHTML = tabs.map(t => {
+  // Vorhandene Tabs nur aktualisieren statt neu zu bauen: sonst flackern Favicons und Titel beim Laden.
+  // Titel kommen von fremden Seiten und werden deshalb nur als Text eingesetzt, nie als HTML.
+  const box = $('#tabs'), old = new Map([...box.children].map(el => [el.dataset.id, el]));
+  tabs.forEach((t, n) => {
     const i = tabInfo(t);
-    return `<div class="tab ${t === active ? 'on' : ''} ${REAL && !t.live && t !== active && t.hist[t.hi].view === 'site' ? 'sleep' : ''} ${t.private ? 'priv' : ''} ${t.id === enterId ? 'enter' : ''}" data-id="${t.id}" title="${i.title}">
-      ${i.fav ? `<i class="tfav ${favOK.has(i.icon) ? 'has' : ''}">${i.fav}${i.icon ? `<img src="${i.icon}" alt="" referrerpolicy="no-referrer" onload="favLoaded(this)" onerror="this.remove()">` : ''}</i>` : '<i class="tfav crab-f"></i>'}<span class="ttitle">${i.title}</span><button class="tclose" aria-label="Tab schließen">✕</button></div>`;
-  }).join('');
+    let el = old.get(String(t.id));
+    old.delete(String(t.id));
+    if (!el) {
+      el = document.createElement('div'); el.dataset.id = t.id; el.className = 'tab';
+      el.innerHTML = '<i class="tfav"></i><span class="ttitle"></span><button class="tclose" aria-label="Tab schließen">✕</button>';
+    }
+    el.classList.toggle('on', t === active);
+    el.classList.toggle('sleep', REAL && !t.live && t !== active && t.hist[t.hi].view === 'site');
+    el.classList.toggle('priv', !!t.private);
+    if (t.id === enterId) el.classList.add('enter');
+    if (el.title !== i.title) el.title = el.children[1].textContent = i.title;
+    const key = i.fav + '|' + (i.icon || '');
+    if (el.dataset.ico !== key) {
+      el.dataset.ico = key;
+      const ico = el.firstElementChild;
+      ico.className = i.fav ? 'tfav' + (favOK.has(i.icon) ? ' has' : '') : 'tfav crab-f';
+      ico.textContent = i.fav;
+      if (i.icon) {
+        const img = new Image();
+        img.alt = ''; img.referrerPolicy = 'no-referrer';
+        img.onload = () => favLoaded(img); img.onerror = () => img.remove();
+        img.src = i.icon; ico.appendChild(img);
+      }
+    }
+    if (box.children[n] !== el) box.insertBefore(el, box.children[n] || null);
+  });
+  old.forEach(el => el.remove());
   enterId = 0;
 }
 $('#tabs').addEventListener('mousedown', e => {
@@ -425,7 +656,7 @@ let layoutQueued = false;
 function stageRect() { const r = $('#stage').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }
 function syncLayout() {
   if (!REAL || layoutQueued) return; layoutQueued = true;
-  requestAnimationFrame(() => { layoutQueued = false; const r = stageRect(); enqueue(() => invoke('tab_layout', r)); });
+  requestAnimationFrame(() => { layoutQueued = false; const r = stageRect(); enqueue(() => invoke('tab_layout', r)); lastHoles = ''; syncContent(); });
 }
 function ensureLive(t, st) {
   if (!t.live) {
@@ -443,8 +674,24 @@ function syncContent() {
   const st = hist[hi], onSite = st.view === 'site' && !active.private;
   if (onSite) ensureLive(active, st);
   else if (active.live) { active.live = false; active.liveUrl = null; enqueue(() => invoke('tab_close', { id: active.id })); lastShown = undefined; }
-  const want = onSite && !$$('.popup.open').length ? active.id : null;   // Popups liegen unter der Webview -> Seite kurz ausblenden
+  const want = onSite ? active.id : null;
   if (want !== lastShown) { lastShown = want; enqueue(() => invoke('tab_show', { id: want })); }
+  syncHoles(onSite);
+}
+/* Popups gehoeren zur Oberflaeche, die Seite liegt darueber: statt die Seite auszublenden, wird dort,
+   wo ein Popup steht, ein Loch in die Seiten-Webview gestanzt (Rust: tab_holes). */
+let lastHoles = '[]';
+function popupHoles() {
+  return $$('.popup.open').map(p => {
+    let x = 0, y = 0, e = p; while (e) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; }   // ignoriert die Einblend-Animation
+    return { x, y, w: p.offsetWidth, h: p.offsetHeight, r: parseFloat(getComputedStyle(p).borderTopLeftRadius) || 0 };
+  });
+}
+function syncHoles(onSite = true) {
+  if (!REAL) return;
+  const key = JSON.stringify(onSite ? popupHoles() : []);
+  if (key !== lastHoles) { lastHoles = key; enqueue(() => invoke('tab_holes', { holes: JSON.parse(key) })); }
+  clearTimeout(syncHoles.t); syncHoles.t = setTimeout(() => { if (key !== '[]') syncHoles(onSite); }, 350);   // nach der Animation und bei Groessenaenderungen nachmessen
 }
 /* Ereignisse aus den Seiten: URL- und Titelaenderungen */
 function onTabEvent(p) {
@@ -465,6 +712,9 @@ function onTabEvent(p) {
 if (REAL) {
   TAURI.event.listen('tab-event', e => onTabEvent(e.payload));
   TAURI.event.listen('shield-event', e => onShieldEvent(e.payload));
+  TAURI.event.listen('page-click', () => closePopups());
+  TAURI.event.listen('ext-installed', e => { loadExtensions(); toast(e.payload ? 'Erweiterung installiert und aktiv' : 'Installation fehlgeschlagen', true); });      // Klick auf die Webseite schliesst offene Popups
+  TAURI.event.listen('download-event', e => onDownload(e.payload));
   TAURI.event.listen('shield-ready', () => { if ($('#pShield').classList.contains('open')) fillShield(); });
   invoke('shields_global', { patch: {} }).then(i => { shieldsCfg = i.global; toggleState.fp = i.global.fingerprint !== 2; }).catch(() => {});
   addEventListener('resize', syncLayout);

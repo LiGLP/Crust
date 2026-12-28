@@ -13,7 +13,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, RwLock,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -170,7 +170,7 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn data_dir(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn data_dir(app: &AppHandle) -> Option<PathBuf> {
     let d = match std::env::var_os("CRUST_DATA_DIR") {
         Some(p) => PathBuf::from(p),
         None => app.path().app_data_dir().ok()?,
@@ -225,11 +225,46 @@ pub struct Shields {
     no_upgrade: Mutex<std::collections::HashSet<String>>,
     last_emit: AtomicU64,
     store: Option<PathBuf>,
+    // Lebenslange Statistik fuer die Startseite
+    life: Mutex<Life>,
+    life_dirty: AtomicBool,
+    life_saved: AtomicU64,
+    life_store: Option<PathBuf>,
 }
+
+/// Gesamtzahlen seit der Installation (Startseite "Statistiken").
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Life {
+    pub blocked: u64,
+    pub bytes: u64,
+    pub ms: u64,
+}
+
+/// Grobe Schaetzung, wie viel Daten ein blockiertes Element gekostet haette (wie Brave schaetzt auch Crust nur).
+fn est_bytes(kind: &str) -> u64 {
+    match kind {
+        "script" => 60_000,
+        "image" => 35_000,
+        "media" => 400_000,
+        "stylesheet" => 20_000,
+        "sub_frame" | "subdocument" => 80_000,
+        "xmlhttprequest" | "xhr" => 8_000,
+        "ping" | "beacon" => 1_000,
+        _ => 10_000,
+    }
+}
+/// Geschaetzte Wartezeit pro blockiertem Element (Netzwerk + Auswertung).
+const EST_MS_PER_BLOCK: u64 = 50;
 
 impl Shields {
     pub fn new(app: &AppHandle) -> Arc<Self> {
         let store = data_dir(app).map(|d| d.join("shields.json"));
+        let life_store = data_dir(app).map(|d| d.join("stats.json"));
+        let life: Life = life_store
+            .as_ref()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
         let saved: Saved = store
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
@@ -245,6 +280,10 @@ impl Shields {
             no_upgrade: Mutex::new(Default::default()),
             last_emit: AtomicU64::new(0),
             store,
+            life: Mutex::new(life),
+            life_dirty: AtomicBool::new(false),
+            life_saved: AtomicU64::new(now_ms()),
+            life_store,
         })
     }
 
@@ -286,7 +325,7 @@ impl Shields {
                     let res = engine.check_network_request(&req);
                     // Standard: nur Drittanbieter. Aggressiv: auch Anfragen der Seite selbst.
                     if res.should_block() && (s.ads == 0 || req.is_third_party) {
-                        self.record_block(tab, url);
+                        self.record_block(tab, url, kind);
                         return Decision::Block;
                     }
                 }
@@ -304,7 +343,35 @@ impl Shields {
         Decision::Allow
     }
 
-    fn record_block(&self, tab: u32, url: &str) {
+    fn count_life(&self, kind: &str) {
+        {
+            let mut l = self.life.lock().unwrap();
+            l.blocked += 1;
+            l.bytes += est_bytes(kind);
+            l.ms += EST_MS_PER_BLOCK;
+        }
+        self.life_dirty.store(true, Ordering::Relaxed);
+        // hoechstens alle 15 s auf die Platte schreiben
+        if now_ms().saturating_sub(self.life_saved.load(Ordering::Relaxed)) > 15_000 {
+            self.flush_life();
+        }
+    }
+
+    /// Schreibt die Statistik, falls sich etwas geaendert hat.
+    pub fn flush_life(&self) {
+        if !self.life_dirty.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        self.life_saved.store(now_ms(), Ordering::Relaxed);
+        let Some(p) = &self.life_store else { return };
+        let l = *self.life.lock().unwrap();
+        if let Ok(t) = serde_json::to_string(&l) {
+            let _ = fs::write(p, t);
+        }
+    }
+
+    fn record_block(&self, tab: u32, url: &str, kind: &str) {
+        self.count_life(kind);
         let host = host_of(url).unwrap_or_else(|| "?".into());
         let mut tabs = self.tabs.lock().unwrap();
         let st = tabs.entry(tab).or_default();
@@ -403,12 +470,14 @@ impl Shields {
     }
 
     pub fn page_finished(&self, tab: u32) {
+        self.flush_life();
         if let Some(st) = self.tabs.lock().unwrap().get_mut(&tab) {
             st.finished = true;
         }
     }
 
     pub fn forget_tab(&self, tab: u32) {
+        self.flush_life();
         self.tabs.lock().unwrap().remove(&tab);
         self.upgrades.lock().unwrap().remove(&tab);
     }
@@ -466,28 +535,112 @@ pub fn spawn_loader(app: AppHandle, sh: Arc<Shields>) {
         if fs::create_dir_all(&dir).is_err() {
             return;
         }
-        let mut texts = vec![BUILTIN.to_string()];
+        const FULL: &str = "EasyList + EasyPrivacy";
+        let cache = dir.join("engine.dat");
+        // Fertig gebaute Engine vom letzten Start: spart das Auswerten von rund 100.000 Regeln
+        let cached = load_cache(&cache, &dir);
+        let had_cache = cached.is_some();
+        if let Some(e) = cached {
+            sh.set_engine(e, FULL);
+            let _ = app.emit_to("ui", "shield-ready", FULL);
+        }
+        let mut updated = false;
         for (name, url) in LISTS {
             let path = dir.join(name);
             if is_stale(&path) {
-                download(url, &path);
-            }
-            if let Ok(t) = fs::read_to_string(&path) {
-                texts.push(t);
+                updated |= download(url, &path);
             }
         }
+        if had_cache && !updated {
+            return;
+        }
+        let mut texts = vec![BUILTIN.to_string()];
+        texts.extend(LISTS.iter().filter_map(|(name, _)| fs::read_to_string(dir.join(name)).ok()));
         if texts.len() > 1 {
-            sh.set_engine(build_engine(texts), "EasyList + EasyPrivacy");
-            let _ = app.emit_to("ui", "shield-ready", "EasyList + EasyPrivacy");
+            let complete = texts.len() == LISTS.len() + 1;
+            let engine = build_engine(texts);
+            if complete {
+                save_cache(&cache, &engine);
+            }
+            sh.set_engine(engine, FULL);
+            let _ = app.emit_to("ui", "shield-ready", FULL);
         }
     });
+}
+
+/// Kennung am Dateianfang: aendert sich die eingebaute Liste oder die Crust-Version, wird neu gebaut.
+fn cache_tag() -> [u8; 8] {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (BUILTIN, env!("CARGO_PKG_VERSION")).hash(&mut h);
+    h.finish().to_le_bytes()
+}
+
+/// Gueltig nur, wenn alle Listen da sind und keine juenger ist als der Zwischenspeicher.
+fn load_cache(cache: &PathBuf, dir: &std::path::Path) -> Option<Engine> {
+    let made = fs::metadata(cache).ok()?.modified().ok()?;
+    for (name, _) in LISTS {
+        if fs::metadata(dir.join(name)).ok()?.modified().ok()? > made {
+            return None;
+        }
+    }
+    let raw = fs::read(cache).ok()?;
+    let data = raw.strip_prefix(&cache_tag()[..])?;
+    let mut e = Engine::new_with_filter_set(FilterSet::new(false));
+    e.deserialize(data).ok()?; // Pruefsumme erkennt beschaedigte Dateien
+    Some(e)
+}
+
+fn save_cache(cache: &PathBuf, engine: &Engine) {
+    let mut out = cache_tag().to_vec();
+    out.extend(engine.serialize());
+    let tmp = cache.with_extension("part");
+    if fs::write(&tmp, out).is_err() || fs::rename(&tmp, cache).is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_liefert_gleiche_entscheidungen() {
+        let dir = std::env::temp_dir().join(format!("crust-cache-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, _) in LISTS {
+            fs::write(dir.join(name), "||ads.example^\n@@||ads.example/ok^\n").unwrap();
+        }
+        let fresh = build_engine(vec![BUILTIN.into(), "||ads.example^\n@@||ads.example/ok^\n".into()]);
+        let cache = dir.join("engine.dat");
+        assert!(load_cache(&cache, &dir).is_none());
+        save_cache(&cache, &fresh);
+        let loaded = load_cache(&cache, &dir).expect("Zwischenspeicher lesbar");
+        for u in ["https://ads.example/a.js", "https://ads.example/ok/a.js", "https://good.example/a.js", "https://doubleclick.net/x.js"] {
+            let r = Request::new(u, "https://page.example/", "script", "GET").unwrap();
+            assert_eq!(fresh.check_network_request(&r).should_block(), loaded.check_network_request(&r).should_block(), "{u}");
+        }
+        let mut bad = fs::read(&cache).unwrap();
+        let n = bad.len();
+        bad[n - 3] ^= 0xff;
+        fs::write(&cache, bad).unwrap();
+        assert!(load_cache(&cache, &dir).is_none(), "beschaedigte Datei muss abgelehnt werden");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// Skript fuer den Fingerprinting-Schutz mit eingesetztem Standardwert.
 pub fn fp_script(sh: &Shields) -> String {
     let g = sh.global();
     let mode = if g.enabled { g.fingerprint } else { 2 };
-    include_str!("fp.js").replace("__CRUST_FP_DEFAULT__", &mode.to_string())
+    let mut js = include_str!("fp.js").replace("__CRUST_FP_DEFAULT__", &mode.to_string());
+    // Klick auf die Seite an die Oberflaeche melden, damit offene Popups schliessen (WebView2-Nachricht)
+    js.push_str(
+        "\n;(()=>{try{if(window.top!==window)return;addEventListener('pointerdown',()=>{try{chrome.webview.postMessage('crust-click')}catch(e){}},true)}catch(e){}})();",
+    );
+    js.push('\n');
+    js.push_str(include_str!("store.js"));
+    js
 }
 
 /// CSS-Ausblendung per Skript in die Seite bringen.
@@ -542,4 +695,9 @@ pub async fn shields_global(sh: State<'_, Arc<Shields>>, patch: Patch) -> Result
     }
     sh.save();
     Ok(sh.info("", None))
+}
+
+#[tauri::command]
+pub async fn stats_get(sh: State<'_, Arc<Shields>>) -> Result<Life, String> {
+    Ok(*sh.life.lock().unwrap())
 }
