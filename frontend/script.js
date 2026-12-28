@@ -1339,8 +1339,8 @@ if (REAL) {
   TAURI.event.listen('download-progress', e => onDownloadProgress(e.payload));
   TAURI.event.listen('download-event', e => onDownload(e.payload));
   TAURI.event.listen('shield-ready', () => { if ($('#pShield').classList.contains('open')) fillShield(); });
-  invoke('history_enabled', { set: null }).then(v => { toggleState.history = v; }).catch(() => {});
-  invoke('shields_global', { patch: {} }).then(i => { shieldsCfg = i.global; }).catch(() => {});
+  invoke('history_enabled', { set: null }).then(v => { toggleState.history = v; rerenderSettings(); }).catch(() => {});
+  invoke('shields_global', { patch: {} }).then(i => { shieldsCfg = i.global; rerenderSettings(); }).catch(() => {});
   loadLogins();
   addEventListener('resize', syncLayout);
   new ResizeObserver(syncLayout).observe($('#stage'));
