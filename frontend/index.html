@@ -175,6 +175,15 @@
     <button class="p-foot between" id="dlClear">Liste leeren<svg class="ic" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/></svg></button>
   </div>
 
+  <!-- Suche auf der Seite -->
+  <form class="findbar" id="find" role="search" autocomplete="off" hidden>
+    <input id="findIn" type="text" placeholder="Auf Seite suchen" aria-label="Auf Seite suchen" spellcheck="false">
+    <span id="findCount" aria-live="polite"></span>
+    <button type="button" id="findPrev" aria-label="Vorheriger Treffer"><svg class="ic" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button type="submit" id="findNext" aria-label="Nächster Treffer"><svg class="ic" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button type="button" id="findX" aria-label="Suche schließen"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </form>
+
   <!-- Hauptmenü -->
   <div class="popup menu" id="pMenu" style="width:390px"></div>
   <div class="popup submenu" id="pSub"></div>

@@ -200,6 +200,33 @@ fn focus(wv: &tauri::Webview) {
     let _ = wv.set_focus();
 }
 
+/// Zoom der Seite, 1.0 = 100 %.
+#[tauri::command]
+async fn tab_zoom(app: AppHandle, id: u32, factor: f64) -> Result<(), String> {
+    match app.get_webview(&label(id)) {
+        Some(wv) => wv.set_zoom(factor.clamp(0.25, 5.0)).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// Suche auf der Seite, siehe `page_win::find`. `open` = Suchleiste sichtbar.
+#[tauri::command]
+async fn tab_find(app: AppHandle, id: u32, term: Option<String>, back: bool, open: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        keys_win::FIND_OPEN.store(open, std::sync::atomic::Ordering::Relaxed);
+        if let Some(wv) = app.get_webview(&label(id)) {
+            page_win::find(&wv, id, term, back, app.clone())?;
+            if !open {
+                focus(&wv);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, id, term, back, open);
+    Ok(())
+}
+
 /// Druckdialog der Seite.
 #[tauri::command]
 async fn tab_print(app: AppHandle, id: u32) -> Result<(), String> {
@@ -344,6 +371,7 @@ pub fn run() {
             #[cfg(windows)]
             if let Some(ui) = app.get_webview("ui") {
                 keys_win::watch_focus(&ui);
+                keys_win::watch_window(&window);
                 extensions::load_all(app.handle(), &ui);
             }
             Ok(())
@@ -351,11 +379,6 @@ pub fn run() {
         // Minimiert: Speicher freigeben, beim Zurueckholen wieder normal
         .on_window_event(|window, ev| {
             static MINIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            #[cfg(windows)]
-            if let tauri::WindowEvent::Focused(true) = ev {
-                let shown = window.state::<Shown>().0.lock().unwrap().clone();
-                keys_win::restore_focus(window, shown);
-            }
             if let tauri::WindowEvent::Resized(_) = ev {
                 let min = window.is_minimized().unwrap_or(false);
                 if MINIMIZED.swap(min, std::sync::atomic::Ordering::Relaxed) != min {
@@ -373,6 +396,8 @@ pub fn run() {
             tab_navigate,
             tab_reload,
             tab_print,
+            tab_zoom,
+            tab_find,
             tab_show,
             tab_close,
             tab_layout,

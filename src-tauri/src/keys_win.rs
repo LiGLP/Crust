@@ -27,16 +27,41 @@ pub fn focus(wv: &tauri::Webview) {
     let _ = wv.set_focus();
 }
 
-/// Fenster kommt nach vorn (z. B. Alt+Tab): Tastatur wieder dorthin, wo sie war.
-/// Nur wenn der Fokus wirklich auf dem leeren Hauptfenster liegt; beim Hereinklicken entscheidet der Klick.
-pub fn restore_focus(window: &tauri::Window, shown: Option<String>) {
-    let on_window = window.hwnd().is_ok_and(|h| unsafe { GetFocus() } == h.0 as isize);
-    if !on_window || down(0x01) || down(0x02) {
+/// Der Fokus ist auf dem leeren Hauptfenster gelandet (Alt+Tab, Tab versteckt ...):
+/// Tastatur wieder dorthin, wo sie war. Beim Hereinklicken entscheidet der Klick.
+fn restore_focus(app: &AppHandle) {
+    if down(0x01) || down(0x02) {
         return;
     }
+    let shown = app.state::<crate::Shown>().0.lock().unwrap().clone();
     let target = if UI_FOCUS.load(Ordering::Relaxed) { None } else { shown };
-    if let Some(wv) = window.app_handle().get_webview(target.as_deref().unwrap_or("ui")) {
+    if let Some(wv) = target.and_then(|l| app.get_webview(&l)).or_else(|| app.get_webview("ui")) {
         let _ = wv.set_focus();
+    }
+}
+
+type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn SetWindowSubclass(hwnd: isize, proc: SubclassProc, id: usize, data: usize) -> i32;
+    fn DefSubclassProc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
+}
+
+unsafe extern "system" fn on_window_message(hwnd: isize, msg: u32, w: usize, l: isize, _id: usize, app: usize) -> isize {
+    const WM_SETFOCUS: u32 = 0x0007;
+    let r = unsafe { DefSubclassProc(hwnd, msg, w, l) };
+    if msg == WM_SETFOCUS && unsafe { GetFocus() } == hwnd {
+        restore_focus(unsafe { &*(app as *const AppHandle) });
+    }
+    r
+}
+
+/// Direkt am Fenster lauschen: Tauris `Focused` kommt nicht bei jedem dieser Wechsel.
+pub fn watch_window(window: &tauri::Window) {
+    if let Ok(hwnd) = window.hwnd() {
+        // lebt so lange wie das Programm
+        let app: &'static AppHandle = Box::leak(Box::new(window.app_handle().clone()));
+        unsafe { SetWindowSubclass(hwnd.0 as isize, on_window_message, 0xC5, app as *const AppHandle as usize) };
     }
 }
 
@@ -49,6 +74,9 @@ fn down(key: i32) -> bool {
     unsafe { GetKeyState(key) < 0 }
 }
 
+/// Suchleiste offen: dann schliesst Esc sie auch von der Seite aus.
+pub static FIND_OPEN: AtomicBool = AtomicBool::new(false);
+
 /// Name des Kuerzels wie in script.js (`runShortcut`). Alt+Strg ist AltGr (@, €, \ ...) und bleibt der Seite.
 fn name_of(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> {
     if alt {
@@ -59,7 +87,13 @@ fn name_of(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> 
         };
     }
     if !ctrl {
-        return (vk == 0x74).then_some("reload"); // F5
+        return match (vk, shift) {
+            (0x74, _) => Some("reload"), // F5
+            (0x72, false) => Some("findnext"), // F3
+            (0x72, true) => Some("findprev"),
+            (0x1B, _) if FIND_OPEN.load(Ordering::Relaxed) => Some("findclose"),
+            _ => None,
+        };
     }
     const DIGITS: [&str; 9] = ["tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9"];
     Some(match (vk, shift) {
@@ -75,6 +109,12 @@ fn name_of(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> 
         (0x4E, true) => "incog",
         (0x52, false) => "reload",      // R
         (0x44, false) => "bookmark",    // D
+        (0x46, false) => "find",        // F
+        (0x47, false) => "findnext",    // G
+        (0x47, true) => "findprev",
+        (0xBB | 0x6B, _) => "zoomin",   // +
+        (0xBD | 0x6D, _) => "zoomout",  // -
+        (0x30 | 0x60, false) => "zoomreset",
         _ => return None,
     })
 }
@@ -98,10 +138,10 @@ pub fn attach(webview: &tauri::Webview, app: AppHandle) {
                 let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
                 args.PhysicalKeyStatus(&mut status)?;
                 // Gedrueckt gehalten: nicht reihenweise Tabs oeffnen oder schliessen
-                if status.WasKeyDown.as_bool() && !matches!(name, "nexttab" | "prevtab") {
+                if status.WasKeyDown.as_bool() && !matches!(name, "nexttab" | "prevtab" | "zoomin" | "zoomout" | "findnext" | "findprev") {
                     return Ok(());
                 }
-                if matches!(name, "newtab" | "address") {
+                if matches!(name, "newtab" | "address" | "find") {
                     if let Some(ui) = app.get_webview("ui") {
                         focus(&ui);
                     }
@@ -123,6 +163,8 @@ mod tests {
         assert_eq!(name_of(0x54, true, false, false), Some("newtab"));
         assert_eq!(name_of(0x33, true, false, false), Some("tab3"));
         assert_eq!(name_of(0x25, false, false, true), Some("back"));
+        assert_eq!(name_of(0xBB, true, false, false), Some("zoomin"));
+        assert_eq!(name_of(0x1B, false, false, false), None);
         // AltGr, normales Tippen und Kopieren/Einfuegen gehoeren der Seite
         assert_eq!(name_of(0x51, true, false, true), None);
         assert_eq!(name_of(0x54, false, false, false), None);

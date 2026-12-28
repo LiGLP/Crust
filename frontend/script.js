@@ -143,6 +143,7 @@ function openPopup(id, anchor) {
   if (id === 'pShield') fillShield();
   if (id === 'pExt') { extMsg(''); loadExtensions(); }
   if (id === 'pDl') renderDownloads();
+  if (id === 'pMenu') showZoom();
   const r = anchor.getBoundingClientRect();
   const right = Math.max(10, innerWidth - r.right - (anchor.classList.contains('shield') ? 150 : 8));
   p.style.right = right + 'px'; p.classList.add('open'); syncContent();
@@ -231,7 +232,7 @@ $('#pMenu').innerHTML = `
   <div class="zoom">${ic('zoom')}<span>Zoomen</span><button class="zb" data-z="-">−</button><span class="val" id="zVal">100 %</span><button class="zb" data-z="+">+</button><button class="zb full" data-toast="Vollbild">${ic('full')}</button></div>
   <hr>
   ${item('print', 'Drucken…', 'Strg+P', 'data-act="print"')}
-  ${item('find', 'Suchen und bearbeiten', '', 'data-toast="Suchen"').replace('</button>', ic('chev', 'arr') + '</button>')}
+  ${item('find', 'Auf Seite suchen…', 'Strg+F', 'data-act="find"')}
   ${item('save', 'Speichern und teilen', '', 'data-toast="Speichern"').replace('</button>', ic('chev', 'arr') + '</button>')}
   ${item('tools', 'Weitere Tools', '', 'data-toast="Weitere Tools"').replace('</button>', ic('chev', 'arr') + '</button>')}
   <hr>
@@ -266,6 +267,7 @@ $('#pMenu').addEventListener('click', e => {
   else if (a === 'newwin') { closePopups(); newTab(); }
   else if (a === 'incog' || a === 'tor') { closePopups(); newTab({ private: true, torKind: a }); }
   else if (a === 'print') printPage();
+  else if (a === 'find') openFind();
   else if (a === 'settings') go({ view: 'settings', page: 'start' });
   else if (a === 'dl') { closePopups(); setTimeout(() => openPopup('pDl', $('[data-popup=pDl]')), 30); }
   else if (a === 'ext') { closePopups(); setTimeout(() => openPopup('pExt', $('[data-popup=pExt]')), 30); }
@@ -276,12 +278,51 @@ $('#sideSeg').addEventListener('click', e => {
   $$('#sideSeg button').forEach(x => x.classList.toggle('on', x === b)); body.classList.toggle('side', b.dataset.s !== 'aus');
 });
 $('#btnSide').onclick = () => { body.classList.toggle('side'); $$('#sideSeg button').forEach(x => x.classList.toggle('on', x.dataset.s === (body.classList.contains('side') ? 'an' : 'aus'))); };
-let zoom = 100;
-$('#pMenu').addEventListener('click', e => {
-  const z = e.target.closest('[data-z]'); if (!z) return;
-  zoom = Math.max(50, Math.min(200, zoom + (z.dataset.z === '+' ? 10 : -10)));
-  $('#zVal').textContent = zoom + ' %'; ['siteInner', 'setContent'].forEach(id => $('#' + id).style.zoom = zoom / 100);
-});
+/* Zoom: bei Webseiten je Host gemerkt, sonst fuer die eigenen Seiten (Einstellungen) */
+const ZOOMS = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+let zoom = 100, siteZoom = {};
+try { siteZoom = JSON.parse(localStorage.getItem('crust.zoom.v1')) || {}; } catch {}
+const onRealSite = () => REAL && !active.private && hist[hi].view === 'site';
+const zoomNow = () => onRealSite() ? siteZoom[hist[hi].host] || 100 : zoom;
+function showZoom() { $('#zVal').textContent = zoomNow() + ' %'; }
+function applyZoom(t, host) {                 // nur melden, wenn sich fuer diese Webview etwas aendert
+  const z = siteZoom[host] || 100; if (!t.live || (t.zoom || 100) === z) return;
+  t.zoom = z; enqueue(() => invoke('tab_zoom', { id: t.id, factor: z / 100 }));
+}
+function setZoom(dir) {                       // 1 groesser, -1 kleiner, 0 zuruecksetzen
+  const cur = zoomNow(), z = !dir ? 100 : dir > 0 ? ZOOMS.find(x => x > cur) || cur : [...ZOOMS].reverse().find(x => x < cur) || cur;
+  if (onRealSite()) {
+    const host = hist[hi].host; if (z === 100) delete siteZoom[host]; else siteZoom[host] = z;
+    localStorage.setItem('crust.zoom.v1', JSON.stringify(siteZoom)); applyZoom(active, host);
+  } else { zoom = z; ['siteInner', 'setContent'].forEach(id => $('#' + id).style.zoom = z / 100); }
+  showZoom(); if (!$('#pMenu').classList.contains('open')) toast('Zoom ' + z + ' %', true, 1200);
+}
+$('#pMenu').addEventListener('click', e => { const z = e.target.closest('[data-z]'); if (z) setZoom(z.dataset.z === '+' ? 1 : -1); });
+
+/* Suche auf der Seite: sucht WebView2 selbst, hier ist nur die Leiste */
+const findBar = $('#find'), findIn = $('#findIn');
+let findTab = null, findUrl, findTimer;
+const findCall = (term, back = false, open = true) => { const id = findTab; if (id != null) enqueue(() => invoke('tab_find', { id, term, back, open })); };
+function openFind() {
+  if (!onRealSite()) return;
+  closePopups(); findTab = active.id; findUrl = hist[hi].url; findBar.hidden = false; findIn.focus(); findIn.select(); syncContent();
+  runFind();
+}
+function runFind() { clearTimeout(findTimer); if (!findIn.value) { $('#findCount').textContent = ''; findBar.classList.remove('none'); } findCall(findIn.value); }
+function stepFind(back) { if (findBar.hidden) return openFind(); if (findIn.value) findCall(null, back); }
+function closeFind() {
+  if (findBar.hidden) return; clearTimeout(findTimer);
+  findBar.hidden = true; findCall('', false, false); findTab = null; syncContent();
+}
+findIn.addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(runFind, 120); });
+findBar.addEventListener('submit', e => { e.preventDefault(); stepFind(false); });
+findBar.addEventListener('keydown', e => { if (e.key === 'Escape') closeFind(); else if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); stepFind(true); } });
+$('#findPrev').onclick = () => stepFind(true); $('#findX').onclick = closeFind;
+function onFindState(p) {
+  if (p.id !== findTab || !findIn.value) return;
+  $('#findCount').textContent = p.count < 0 ? 'Nicht verfügbar' : p.count ? `${Math.max(1, p.index)} von ${p.count}` : 'Keine Treffer';
+  findBar.classList.toggle('none', p.count <= 0);
+}
 
 /* ---------- Neuer Tab: Suche ---------- */
 const nt = $('#v-newtab'), sForm = $('#searchForm'), sIn = $('#searchInput');
@@ -598,10 +639,10 @@ function switchTab(t) {
   clearInterval(torT); closePopups(); render(hist[hi]);
 }
 function closeTab(t) {
-  const i = tabs.indexOf(t); if (i < 0) return;
+  if (t.closing || !tabs.includes(t)) return; t.closing = true;   // zweimal Strg+W waehrend der Animation: nicht den Nachbarn treffen
   const el = $(`.tab[data-id="${t.id}"]`);
   const finish = () => {
-    tabs.splice(i, 1); clearInterval(torT);
+    const i = tabs.indexOf(t); tabs.splice(i, 1); clearInterval(torT);
     if (t.live) { t.live = false; enqueue(() => invoke('tab_close', { id: t.id })); }
     if (!tabs.length) { active = null; newTab(); return; }
     if (t === active) switchTab(tabs[Math.min(i, tabs.length - 1)]); else renderTabs();
@@ -673,25 +714,27 @@ const SHORTCUTS = {
   newtab: () => { newTab(); focusUrl(); }, newwin: () => { newTab(); focusUrl(); }, incog: () => newTab({ private: true, torKind: 'incog' }),
   closetab: () => closeTab(active), nexttab: () => stepTab(1), prevtab: () => stepTab(-1),
   address: focusUrl, history: () => go({ view: 'settings', page: 'verlauf' }), downloads: () => openVia('pDl'),
-  reload: () => $('#btnReload').click(), back: () => $('#btnBack').click(), forward: () => $('#btnFwd').click(), print: printPage, bookmark: toggleMark
+  reload: () => $('#btnReload').click(), back: () => $('#btnBack').click(), forward: () => $('#btnFwd').click(), print: printPage, bookmark: toggleMark,
+  find: openFind, findnext: () => stepFind(false), findprev: () => stepFind(true), findclose: closeFind,
+  zoomin: () => setZoom(1), zoomout: () => setZoom(-1), zoomreset: () => setZoom(0)
 };
 function runShortcut(name) {
   const n = /^tab([1-9])$/.exec(name);
   if (n) { const t = n[1] === '9' ? tabs[tabs.length - 1] : tabs[n[1] - 1]; if (t && t !== active) switchTab(t); }
   else if (SHORTCUTS[name]) SHORTCUTS[name]();
 }
-const CTRL_KEYS = { t: 'newtab', w: 'closetab', l: 'address', h: 'history', j: 'downloads', n: 'newwin', r: 'reload', p: 'print', d: 'bookmark', Tab: 'nexttab' };
-const CTRL_SHIFT_KEYS = { n: 'incog', Tab: 'prevtab' };
+const CTRL_KEYS = { t: 'newtab', w: 'closetab', l: 'address', h: 'history', j: 'downloads', n: 'newwin', r: 'reload', p: 'print', d: 'bookmark', f: 'find', g: 'findnext', '+': 'zoomin', '-': 'zoomout', 0: 'zoomreset', Tab: 'nexttab' };
+const CTRL_SHIFT_KEYS = { n: 'incog', g: 'findprev', '+': 'zoomin', Tab: 'prevtab' };
 function shortcutOf(e) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (e.altKey) return e.ctrlKey || e.shiftKey ? null : { ArrowLeft: 'back', ArrowRight: 'forward' }[k];
-  if (!e.ctrlKey) return k === 'F5' ? 'reload' : null;
+  if (!e.ctrlKey) return k === 'F5' ? 'reload' : k === 'F3' ? (e.shiftKey ? 'findprev' : 'findnext') : null;
   if (e.shiftKey) return CTRL_SHIFT_KEYS[k];
   return /^[1-9]$/.test(k) ? 'tab' + k : CTRL_KEYS[k];
 }
 document.addEventListener('keydown', e => {
   const name = shortcutOf(e); if (!name) return;
-  e.preventDefault(); if (e.repeat && !/tab$/.test(name.replace(/^(new|close)tab$/, ''))) return;
+  e.preventDefault(); if (e.repeat && !/^(next|prev)tab$|^zoom(in|out)$|^find(next|prev)$/.test(name)) return;
   runShortcut(name);
 });
 
@@ -714,9 +757,10 @@ function ensureLive(t, st) {
   if (!t.live) {
     t.live = true; t.liveUrl = st.url; t.navAt = Date.now(); lastShown = undefined; setLoading(t, true);
     const r = stageRect(); enqueue(() => invoke('tab_open', { id: t.id, url: st.url, ...r }));
+    t.zoom = 100; applyZoom(t, st.host);
   } else if (t.liveUrl !== st.url) {
     t.liveUrl = st.url; t.navAt = Date.now(); setLoading(t, true);
-    enqueue(() => invoke('tab_navigate', { id: t.id, url: st.url }));
+    applyZoom(t, st.host); enqueue(() => invoke('tab_navigate', { id: t.id, url: st.url }));
   }
 }
 function setLoading(t, v) { t.loading = v; if (t === active) body.classList.toggle('loading', v); }
@@ -727,6 +771,7 @@ function syncContent() {
   if (onSite) ensureLive(active, st);
   else if (active.live) { active.live = false; active.liveUrl = null; enqueue(() => invoke('tab_close', { id: active.id })); lastShown = undefined; }
   const want = onSite ? active.id : null;
+  if (findTab != null && (want !== findTab || findUrl !== st.url)) return closeFind();   // andere Seite: Suche beenden
   if (want !== lastShown) { lastShown = want; enqueue(() => invoke('tab_show', { id: want })); }
   syncHoles(onSite);
 }
@@ -734,7 +779,7 @@ function syncContent() {
    wo ein Popup steht, ein Loch in die Seiten-Webview gestanzt (Rust: tab_holes). */
 let lastHoles = '[]';
 function popupHoles() {
-  return $$('.popup.open').map(p => {
+  return $$('.popup.open, .findbar:not([hidden])').map(p => {
     let x = 0, y = 0, e = p; while (e) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; }   // ignoriert die Einblend-Animation
     return { x, y, w: p.offsetWidth, h: p.offsetHeight, r: parseFloat(getComputedStyle(p).borderTopLeftRadius) || 0 };
   });
@@ -756,7 +801,7 @@ function onTabEvent(p) {
   let u; try { u = new URL(p.url); } catch { return; }
   if (!/^https?:$/.test(u.protocol)) return;
   const host = u.hostname.replace(/^www\./, '');
-  t.liveUrl = p.url;
+  t.liveUrl = p.url; applyZoom(t, host);
   if (p.same) {                              // nur die Adresse aenderte sich (Unterseite, Anker): Titel gilt weiter
     const quick = Date.now() - (t.sameAt || 0) < 1000; t.sameAt = Date.now();
     if (quick || Date.now() - (t.navAt || 0) < 2500) { s.url = p.url; s.host = host; }
@@ -771,6 +816,7 @@ function onTabEvent(p) {
 if (REAL) {
   TAURI.event.listen('tab-event', e => onTabEvent(e.payload));
   TAURI.event.listen('tab-url', e => onTabEvent({ id: e.payload[0], url: e.payload[1], same: true }));
+  TAURI.event.listen('find-state', e => onFindState(e.payload));
   TAURI.event.listen('shield-event', e => onShieldEvent(e.payload));
   TAURI.event.listen('page-click', () => closePopups());
   TAURI.event.listen('shortcut', e => runShortcut(e.payload));
