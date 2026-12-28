@@ -27,6 +27,7 @@ const P = {
   shield: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z', side: 'M4 5h16v14H4zM14 5v14',
   key: 'M8 14a4 4 0 1 1 3.500-6H21v3h-2v2h-3v-2h-4.500A4 4 0 0 1 8 14z', hist: 'M4 12a8 8 0 1 0 2.500-5.800M4 4v4h4M12 8v4l3 2',
   book: 'M6 4h12v16l-6-4-6 4z', dl: 'M12 4v11M7 11l5 5 5-5M5 20h14', puzzle: 'M9 4h4v3a2 2 0 1 0 0 4h-4zM13 11h4v4h-3a2 2 0 1 0-4 0H6v-4h3',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7', snd: 'M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6', mute: 'M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6',
   trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', zoom: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5M8 10h4M10 8v4',
   print: 'M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z', find: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5',
   save: 'M5 4h12l3 3v13H5zM8 4v5h7M8 20v-6h8v6', tools: 'M14 6l4 4-8 8H6v-4zM13 7l-2-2', help: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.4-1 .9-1 1.700M12 17v.01',
@@ -55,9 +56,10 @@ let privateMode = false, torKind = 'tor';
 const shields = {};          // host -> an/aus
 let shieldsGlobal = { count: true };
 
+const LOCAL_ADDR = /^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d{1,5})?(\/.*)?$/i;
 function hostOf(v) {
-  v = v.trim();
-  if (/^([\w-]+\.)+[a-z]{2,}(\/.*)?$/i.test(v) || /^https?:\/\//i.test(v))
+  v = v.trim(); if (LOCAL_ADDR.test(v)) return v.split(/[:\/]/)[0].toLowerCase();
+  if (/^([\w-]+\.)+[a-z]{2,}(:\d{1,5})?(\/.*)?$/i.test(v) || /^https?:\/\//i.test(v))
     return v.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0].toLowerCase();
   return null;
 }
@@ -96,7 +98,7 @@ function navigate(value) {
   const host = hostOf(v);
   if (REAL) {
     if (active && active.private) { toast('Privates Surfen'); return; }   // ohne Backend nicht sicher moeglich
-    const url = host ? (/^https?:\/\//i.test(v) ? v : 'https://' + v) : 'https://duckduckgo.com/?q=' + encodeURIComponent(v);
+    const url = host ? (/^https?:\/\//i.test(v) ? v : (LOCAL_ADDR.test(v) ? 'http://' : 'https://') + v) : 'https://duckduckgo.com/?q=' + encodeURIComponent(v);
     let u; try { u = new URL(url); } catch { toast('Ungültige Adresse'); return; }
     go({ view: 'site', host: u.hostname.replace(/^www\./, ''), url, query: host ? undefined : v });
     return;
@@ -104,7 +106,7 @@ function navigate(value) {
   if (host) go({ view: 'site', host });
   else go({ view: 'site', host: 'suche.crust', query: v });
 }
-$('#urlForm').addEventListener('submit', e => { e.preventDefault(); if ($('#urlInput').value.startsWith('crust://')) return; navigate($('#urlInput').value); });
+$('#urlForm').addEventListener('submit', e => { e.preventDefault(); closeSug(); if ($('#urlInput').value.startsWith('crust://')) return; navigate($('#urlInput').value); });
 $('#urlInput').addEventListener('focus', e => e.target.select());
 
 /* ---------- Crust Shield-Icon ---------- */
@@ -121,6 +123,7 @@ function countUp(el, n) { let i = 0; const t = setInterval(() => { el.textConten
 
 /* ---------- Lesezeichen ---------- */
 const markKey = u => u.split('#')[0].replace(/\/+$/, '');
+let markList = [];
 const marks = new Set();                     // Adressen aller Lesezeichen, damit der Knopf sofort stimmt
 const markUrl = () => { const s = hist[hi]; return REAL && s.view === 'site' && s.url && !privateMode ? s.url : null; };
 function updateMark() {
@@ -131,15 +134,47 @@ async function toggleMark() {
   const url = markUrl(); if (!url) return;
   try {
     const on = await invoke('bookmark_toggle', { url, title: hist[hi].title || hist[hi].host });
-    marks[on ? 'add' : 'delete'](markKey(url)); updateMark();
+    marks[on ? 'add' : 'delete'](markKey(url)); updateMark(); loadMarks();
     toast(on ? 'Lesezeichen gespeichert' : 'Lesezeichen entfernt', true, 1800);
   } catch (e) { toast(String(e), true); }
 }
 async function loadMarks() {
-  try { const l = (await invoke('bookmarks_list')) || []; marks.clear(); l.forEach(b => marks.add(markKey(b.url))); } catch (e) { console.warn(e); }
+  try { const l = markList = (await invoke('bookmarks_list')) || []; marks.clear(); l.forEach(b => marks.add(markKey(b.url))); } catch (e) { console.warn(e); }
   updateMark();
 }
 $('#btnMark').onclick = toggleMark;
+
+/* ---------- Vorschlaege aus Verlauf und Lesezeichen (nichts davon verlaesst den Rechner) ---------- */
+const sugBox = $('#pSug'), urlIn = $('#urlInput');
+let sugItems = [], sugSel = -1, sugRun = 0, sugTimer;
+const bare = u => u.replace(/^https?:\/\/(www\.)?/, '');
+function closeSug() { clearTimeout(sugTimer); sugRun++; if (sugBox.classList.contains('open')) { sugBox.classList.remove('open'); syncContent(); } }
+async function suggest() {
+  const q = urlIn.value.trim().toLowerCase(), run = ++sugRun;
+  if (!REAL || privateMode || q.length < 2) return closeSug();
+  let list; try { list = await invoke('history_list', { query: q, limit: 200 }); } catch { return; }
+  if (run !== sugRun || document.activeElement !== urlIn) return;
+  const seen = new Set(), key = bare(q);
+  const all = markList.filter(b => /^https?:/.test(b.url) && (b.title + ' ' + b.url).toLowerCase().includes(q)).map(b => ({ ...b, mark: true, visits: 5 })).concat(list);
+  const score = x => { const u = bare(x.url).toLowerCase(); return (u.startsWith(key) ? 1e6 : u.split('/')[0].includes(key) ? 1e5 : 0) + (x.mark ? 500 : 0) + Math.min(x.visits, 999) - Math.min(u.length, 200) / 1000; };
+  sugItems = all.map(x => [score(x), x]).sort((a, b) => b[0] - a[0]).map(x => x[1]).filter(x => { const k = markKey(x.url); return !seen.has(k) && seen.add(k); }).slice(0, 6);
+  if (!sugItems.length) return closeSug();
+  sugSel = -1; sugBox.innerHTML = sugItems.map((x, i) => `<button type="button" role="option" data-i="${i}">${ic(x.mark ? 'book' : 'hist')}<b>${escHtml(x.title || bare(x.url))}</b><small>${escHtml(bare(x.url))}</small></button>`).join('');
+  const r = $('#urlForm').getBoundingClientRect(); sugBox.style.left = r.left + 'px'; sugBox.style.width = r.width + 'px';
+  $$('.popup.open').forEach(p => p !== sugBox && p.classList.remove('open')); sugBox.classList.add('open'); syncContent();
+}
+function pickSug(i) { const x = sugItems[i]; closeSug(); if (x) { urlIn.blur(); navigate(x.url); } }
+urlIn.addEventListener('input', () => { clearTimeout(sugTimer); sugTimer = setTimeout(suggest, 90); });
+urlIn.addEventListener('blur', closeSug);
+urlIn.addEventListener('keydown', e => {
+  if (!sugBox.classList.contains('open')) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); const n = sugItems.length + 1; sugSel = (sugSel + 1 + (e.key === 'ArrowDown' ? 1 : n - 1)) % n - 1;
+    [...sugBox.children].forEach((b, i) => b.classList.toggle('sel', i === sugSel));
+  } else if (e.key === 'Enter' && sugSel >= 0) { e.preventDefault(); pickSug(sugSel); }
+  else if (e.key === 'Escape') { e.stopPropagation(); closeSug(); }
+});
+sugBox.addEventListener('mousedown', e => { e.preventDefault(); const b = e.target.closest('[data-i]'); if (b) pickSug(+b.dataset.i); });
 
 /* ---------- Popups ---------- */
 function closePopups() { $$('.popup.open').forEach(p => p.classList.remove('open')); $('#pSub').classList.remove('open'); syncContent(); }
@@ -676,8 +711,8 @@ const SESSION_KEY = 'crust.session.v1', MAX_RESTORE = 30;
 const closedTabs = [];                       // zuletzt geschlossen, neueste zuerst
 let sessionTimer, sessionReady = false;
 const cleanEntry = s => s && s.view === 'site' && typeof s.host === 'string' && /^https?:\/\//.test(s.url)
-  ? { view: 'site', host: s.host, url: s.url, title: typeof s.title === 'string' ? s.title : undefined } : null;
-const tabEntry = t => t.private ? null : cleanEntry(t.hist[t === active ? hi : t.hi]);
+  ? { view: 'site', host: s.host, url: s.url, title: typeof s.title === 'string' ? s.title : undefined, pinned: s.pinned === true || undefined } : null;
+const tabEntry = t => { const e = t.private ? null : cleanEntry(t.hist[t === active ? hi : t.hi]); if (e && t.pinned) e.pinned = true; return e; };
 function saveSession() {
   clearTimeout(sessionTimer); if (!REAL || !sessionReady) return;
   const open = tabs.map(t => ({ t, e: tabEntry(t) })).filter(x => x.e), at = open.findIndex(x => x.t === active);
@@ -688,7 +723,7 @@ function rememberClosed(t) {
   const e = tabEntry(t); if (!e) return;
   closedTabs.unshift({ e, at: tabs.indexOf(t) }); closedTabs.length = Math.min(closedTabs.length, 10);
 }
-const sleepingTab = e => ({ id: ++tabSeq, hist: [{ view: 'newtab' }, e], hi: 1, private: false, torKind: 'tor', torDone: false, lastActive: 0 });
+const sleepingTab = ({ pinned, ...e }) => ({ pinned, id: ++tabSeq, hist: [{ view: 'newtab' }, e], hi: 1, private: false, torKind: 'tor', torDone: false, lastActive: 0 });
 function reopenTab(i = 0) {
   const c = closedTabs.splice(i, 1)[0]; if (!c) return;
   const t = sleepingTab(c.e); tabs.splice(Math.min(Math.max(c.at, 0), tabs.length), 0, t); enterId = t.id; switchTab(t);
@@ -758,6 +793,7 @@ function tabInfo(t) {
 }
 function renderTabs() {
   if (active) active.hi = hi;
+  tabs.sort((a, b) => !!b.pinned - !!a.pinned);      // angeheftete immer links
   saveSessionSoon();
   // Vorhandene Tabs nur aktualisieren statt neu zu bauen: sonst flackern Favicons und Titel beim Laden.
   // Titel kommen von fremden Seiten und werden deshalb nur als Text eingesetzt, nie als HTML.
@@ -768,11 +804,12 @@ function renderTabs() {
     old.delete(String(t.id));
     if (!el) {
       el = document.createElement('div'); el.dataset.id = t.id; el.className = 'tab';
-      el.innerHTML = '<i class="tfav"></i><span class="ttitle"></span><button class="tclose" aria-label="Tab schließen">✕</button>';
+      el.innerHTML = '<i class="tfav"></i><span class="ttitle"></span><button class="tsnd" aria-label="Ton an oder aus"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="snd-w" d="M17 9a4 4 0 0 1 0 6"/><path class="mute-x" d="M17 9l5 6M22 9l-5 6"/></svg></button><button class="tclose" aria-label="Tab schließen">✕</button>';
     }
     el.classList.toggle('on', t === active);
     el.classList.toggle('sleep', REAL && !t.live && t !== active && t.hist[t.hi].view === 'site');
-    el.classList.toggle('priv', !!t.private);
+    el.classList.toggle('priv', !!t.private); el.classList.toggle('pin', !!t.pinned);
+    el.classList.toggle('snd', !!(t.live && t.audio || t.muted)); el.classList.toggle('muted', !!t.muted);
     if (t.id === enterId) el.classList.add('enter');
     if (el.title !== i.title) el.title = el.children[1].textContent = i.title;
     const key = i.fav + '|' + (i.icon || '');
@@ -793,11 +830,48 @@ function renderTabs() {
   old.forEach(el => el.remove());
   enterId = 0;
 }
+let drag = null;
 $('#tabs').addEventListener('mousedown', e => {
   const el = e.target.closest('.tab'); if (!el) return;
-  const t = tabs.find(x => x.id == el.dataset.id);
-  if (e.target.closest('.tclose') || e.button === 1) { e.preventDefault(); closeTab(t); }
-  else if (t !== active) switchTab(t);
+  const t = tabs.find(x => x.id == el.dataset.id); if (!t) return;
+  if (e.button === 1 || (e.button === 0 && e.target.closest('.tclose'))) { e.preventDefault(); closeTab(t); }
+  else if (e.button === 0 && e.target.closest('.tsnd')) setMuted(t, !t.muted);
+  else if (e.button === 0) { if (t !== active) switchTab(t); drag = { t, el, x: e.clientX, off: e.clientX - el.getBoundingClientRect().left, on: false }; }
+});
+/* Tabs mit der Maus verschieben: ab 5 px, angeheftete nur unter sich */
+addEventListener('mousemove', e => {
+  if (!drag) return; if (!(e.buttons & 1)) return endDrag();
+  if (!drag.on) { if (Math.abs(e.clientX - drag.x) < 5) return; drag.on = true; drag.el.classList.remove('enter'); drag.el.classList.add('drag'); }
+  const box = $('#tabs'), left = e.clientX - drag.off - box.getBoundingClientRect().left, w = drag.el.offsetWidth, mid = left + w / 2;
+  const from = tabs.indexOf(drag.t); let to = from;
+  while (to > 0 && !!tabs[to - 1].pinned === !!drag.t.pinned && mid < box.children[to - 1].offsetLeft - box.offsetLeft + w / 2) to--;
+  if (to === from) while (to < tabs.length - 1 && !!tabs[to + 1].pinned === !!drag.t.pinned && mid > box.children[to + 1].offsetLeft - box.offsetLeft + w / 2) to++;
+  if (to !== from) { tabs.splice(from, 1); tabs.splice(to, 0, drag.t); renderTabs(); }
+  drag.el.style.transform = `translateX(${left - (drag.el.offsetLeft - box.offsetLeft)}px)`;
+});
+function endDrag() { if (drag) { drag.el.classList.remove('drag'); drag.el.style.transform = ''; drag = null; } }
+addEventListener('mouseup', endDrag); addEventListener('blur', endDrag);
+
+function setMuted(t, on) { t.muted = on; if (t.live) enqueue(() => invoke('tab_mute', { id: t.id, on })); renderTabs(); }
+function duplicateTab(t) {
+  const s = t.hist[t === active ? hi : t.hi];
+  if (s.view === 'site' && s.url) openLink(t.id, s.url, false); else newTab(t.private ? { private: true, torKind: t.torKind } : {});
+}
+let menuTab = null;
+$('#tabs').addEventListener('contextmenu', e => {
+  e.preventDefault(); const el = e.target.closest('.tab'), t = el && tabs.find(x => x.id == el.dataset.id); if (!t) return;
+  closePopups(); menuTab = t; const at = tabs.indexOf(t), site = t.hist[t === active ? hi : t.hi].view === 'site', off = v => v ? 'disabled' : '';
+  const others = tabs.some(x => x !== t && !x.pinned), right = tabs.slice(at + 1).some(x => !x.pinned);
+  $('#pTab').innerHTML = item('copy', 'Duplizieren', '', 'data-t="dup"') + item('pin', t.pinned ? 'Loslösen' : 'Anheften', '', `data-t="pin" ${off(t.private)}`) +
+    item(t.muted ? 'snd' : 'mute', t.muted ? 'Stummschaltung aufheben' : 'Stummschalten', '', `data-t="mute" ${off(!site)}`) + '<hr>' +
+    item('x', 'Schließen', 'Strg+W', 'data-t="close"') + item('x', 'Andere Tabs schließen', '', `data-t="others" ${off(!others)}`) + item('x', 'Tabs rechts schließen', '', `data-t="right" ${off(!right)}`);
+  $('#pTab').style.left = Math.min(e.clientX, innerWidth - 280) + 'px'; $('#pTab').style.top = '40px'; $('#pTab').classList.add('open'); syncContent();
+});
+$('#pTab').addEventListener('click', e => {
+  const b = e.target.closest('[data-t]'), t = menuTab; if (!b || !tabs.includes(t)) return; closePopups();
+  const at = tabs.indexOf(t), a = b.dataset.t;
+  if (a === 'dup') duplicateTab(t); else if (a === 'pin') { t.pinned = !t.pinned; renderTabs(); } else if (a === 'mute') setMuted(t, !t.muted); else if (a === 'close') closeTab(t);
+  else { const gone = tabs.filter((x, i) => x !== t && !x.pinned && (a === 'others' || i > at)); if (gone.includes(active)) switchTab(t); gone.forEach(closeTab); }
 });
 $('#btnNewTab').onclick = () => newTab(active && active.private ? { private: true, torKind: active.torKind } : {});
 /* Tastenkuerzel: gelten in der Oberflaeche (keydown) und auf Webseiten (Rust meldet sie, siehe keys_win.rs) */
@@ -859,7 +933,8 @@ function ensureLive(t, st) {
     t.prepared = false;
     t.live = true; t.liveUrl = st.url; t.navAt = Date.now(); lastShown = undefined; setLoading(t, true);
     const r = stageRect(); enqueue(() => invoke('tab_open', { id: t.id, url: st.url, ...r }));
-    t.zoom = 100; applyZoom(t, st.host);
+    t.zoom = 100; applyZoom(t, st.host); t.audio = false;
+    if (t.muted) enqueue(() => invoke('tab_mute', { id: t.id, on: true }));
   } else if (t.liveUrl !== st.url) {
     t.liveUrl = st.url; t.navAt = Date.now(); setLoading(t, true);
     applyZoom(t, st.host); enqueue(() => invoke('tab_navigate', { id: t.id, url: st.url }));
@@ -919,6 +994,7 @@ function onTabEvent(p) {
 if (REAL) {
   TAURI.event.listen('tab-event', e => onTabEvent(e.payload));
   TAURI.event.listen('tab-url', e => onTabEvent({ id: e.payload[0], url: e.payload[1], same: true }));
+  TAURI.event.listen('tab-audio', e => { const t = tabs.find(x => x.id === e.payload[0]); if (t) { t.audio = e.payload[1]; renderTabs(); } });
   TAURI.event.listen('open-tab', e => openLink(...e.payload));
   TAURI.event.listen('popup-blocked', () => toast('Pop-up blockiert', true, 2500));
   TAURI.event.listen('page-fullscreen', e => {
@@ -940,7 +1016,7 @@ if (REAL) {
   new ResizeObserver(syncLayout).observe($('#stage'));
   /* Speicher sparen: Hintergrund-Tabs schlafen legen */
   setInterval(() => {
-    const live = tabs.filter(t => t.live && t !== active && !dlItems.some(d => d.state === 'running' && d.tab === t.id)).sort((a, b) => a.lastActive - b.lastActive);
+    const live = tabs.filter(t => t.live && t !== active && !(t.audio && !t.muted) && !dlItems.some(d => d.state === 'running' && d.tab === t.id)).sort((a, b) => a.lastActive - b.lastActive);
     live.forEach((t, i) => {
       if (Date.now() - (t.lastActive || 0) > SLEEP_MS || live.length - i > MAX_LIVE_BG) {
         t.live = false; t.liveUrl = null; enqueue(() => invoke('tab_close', { id: t.id }));

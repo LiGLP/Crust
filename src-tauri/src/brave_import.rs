@@ -471,7 +471,7 @@ fn run_import(app: &AppHandle, root: &Path, profile: &str, what: &[String]) -> (
                     .map(|r| HistoryItem { url: r[0].s(), title: r[1].s(), visits: r[2].i(), last: r[3].i() / 1000 - 11_644_473_600_000 })
                     .collect();
                 rep.history = v.len();
-                if let Err(e) = store(app, "history.json", &v) {
+                if let Err(e) = store(app, "history.json", &v).map(|_| app.state::<std::sync::Arc<crate::history::History>>().reload_imported()) {
                     rep.errors.push(e);
                 }
             }

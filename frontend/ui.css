@@ -386,3 +386,22 @@ body.fs .body-row { height: 100%; }
 .dlg-btns button:disabled { opacity: .5; cursor: default; }
 /* Download mit bekannter Größe */
 .dl-list .dl-bar.known::after { width: var(--p, 0%); animation: none; transition: width .25s linear; }
+
+/* Vorschläge der Adresszeile */
+.popup.sug { right: auto; top: 82px; padding: 6px; transition: none; transform: none; }
+.sug button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; text-align: left; }
+.sug button.sel, .sug button:hover { background: #38383d; }
+.sug svg { width: 16px; height: 16px; flex: none; color: #a8a8ae; fill: none; stroke: currentColor; }
+.sug b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; flex: none; }
+.sug small { flex: 1; min-width: 0; font-size: 12.5px; color: #9a9ae8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Tabs: angeheftet, Ton, Ziehen */
+#pTab { right: auto; padding: 6px 0; }
+.tab.pin, .tab.pin:not(.on) { flex: 0 0 40px; min-width: 40px; padding: 0 12px; }
+.tab.pin .ttitle, .tab.pin .tclose { display: none; }
+.tsnd { width: 20px; height: 20px; border-radius: 5px; flex: none; display: none; place-items: center; color: #c8c8ce; }
+.tab.snd .tsnd { display: grid; } .tsnd:hover { background: #46464b; color: #fff; }
+.tab.pin .tsnd { position: absolute; right: 1px; top: 0; width: 15px; height: 15px; background: #1b1b1e; }
+.tsnd svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tab .mute-x { display: none; } .tab.muted .mute-x { display: inline; } .tab.muted .snd-w { display: none; }
+.tab.drag { z-index: 5; animation: none; }
+.menu .m-item:disabled { opacity: .4; pointer-events: none; }

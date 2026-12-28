@@ -250,6 +250,16 @@ async fn tab_find(app: AppHandle, id: u32, term: Option<String>, back: bool, ope
     Ok(())
 }
 
+#[tauri::command]
+async fn tab_mute(app: AppHandle, id: u32, on: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(wv) = app.get_webview(&label(id)) {
+        return page_win::mute(&wv, on);
+    }
+    let _ = (app, id, on);
+    Ok(())
+}
+
 /// Vollbild des Fensters ein- oder ausschalten.
 #[tauri::command]
 async fn win_fullscreen(app: AppHandle, on: bool) -> Result<(), String> {
@@ -437,6 +447,7 @@ pub fn run() {
             tab_navigate,
             tab_reload,
             tab_print,
+            tab_mute,
             win_fullscreen,
             tab_zoom,
             tab_find,

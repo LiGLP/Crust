@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::{
     take_pwstr, DocumentTitleChangedEventHandler, NavigationCompletedEventHandler,
     BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler, StateChangedEventHandler,
+    IsDocumentPlayingAudioChangedEventHandler,
     ContainsFullScreenElementChangedEventHandler, NewWindowRequestedEventHandler,
     SourceChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler,
@@ -174,6 +175,20 @@ pub fn attach(webview: &tauri::Webview, id: u32, hist: Arc<History>, app: AppHan
                 &mut token,
             );
         }
+        // Ton: Lautsprecher am Tab, und Tabs mit Ton gehen nicht schlafen
+        if let Ok(c8) = core.cast::<ICoreWebView2_8>() {
+            let a = app.clone();
+            let _ = c8.add_IsDocumentPlayingAudioChanged(
+                &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |wv, _| {
+                    let Some(wv) = wv else { return Ok(()) };
+                    let mut on = BOOL(0);
+                    wv.cast::<ICoreWebView2_8>()?.IsDocumentPlayingAudio(&mut on)?;
+                    let _ = a.emit_to("ui", "tab-audio", (id, on.as_bool()));
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
         // Vollbild-Video: das Fenster zieht mit
         let a = app.clone();
         let _ = core.add_ContainsFullScreenElementChanged(
@@ -294,4 +309,12 @@ unsafe fn report(app: &AppHandle, id: u32, f: &ICoreWebView2Find) {
     let _ = f.ActiveMatchIndex(&mut index);
     let _ = f.MatchCount(&mut count);
     let _ = app.emit_to("ui", "find-state", FindState { id, index: index.max(0), count: count.max(0) });
+}
+
+pub fn mute(webview: &tauri::Webview, on: bool) -> Result<(), String> {
+    webview
+        .with_webview(move |pw| unsafe {
+            let _ = pw.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_8>()?.SetIsMuted(on));
+        })
+        .map_err(|e| e.to_string())
 }
