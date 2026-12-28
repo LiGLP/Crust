@@ -11,6 +11,8 @@ mod downloads;
 mod extensions;
 mod icons;
 #[cfg(windows)]
+mod keys_win;
+#[cfg(windows)]
 mod win_clip;
 mod shields;
 #[cfg(windows)]
@@ -154,7 +156,10 @@ async fn tab_open(
         .map_err(|e| e.to_string())?;
     // Shields: Anfragen dieser Webview vor dem Laden pruefen (WebView2)
     #[cfg(windows)]
-    shields_win::attach(&_wv, id, sh, app.clone());
+    {
+        shields_win::attach(&_wv, id, sh, app.clone());
+        keys_win::attach(&_wv, app.clone());
+    }
     Ok(())
 }
 
@@ -184,6 +189,22 @@ async fn tab_reload(app: AppHandle, id: u32) -> Result<(), String> {
     Ok(())
 }
 
+fn focus(wv: &tauri::Webview) {
+    #[cfg(windows)]
+    keys_win::focus(wv);
+    #[cfg(not(windows))]
+    let _ = wv.set_focus();
+}
+
+/// Druckdialog der Seite.
+#[tauri::command]
+async fn tab_print(app: AppHandle, id: u32) -> Result<(), String> {
+    match app.get_webview(&label(id)) {
+        Some(wv) => wv.eval("window.print()").map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
 /// Zeigt die Webview von `id` und versteckt alle anderen (`None` = alle verstecken).
 #[tauri::command]
 async fn tab_show(app: AppHandle, shown: State<'_, Shown>, id: Option<u32>) -> Result<(), String> {
@@ -193,13 +214,18 @@ async fn tab_show(app: AppHandle, shown: State<'_, Shown>, id: Option<u32>) -> R
         if !name.starts_with(PREFIX) {
             continue;
         }
-        if Some(&name) == wanted.as_ref() {
-            save_memory(&wv, false);
-            let _ = wv.show();
-        } else {
+        if Some(&name) != wanted.as_ref() {
             let _ = wv.hide();
             save_memory(&wv, true);
         }
+    }
+    // Tastatur gehoert jetzt der sichtbaren Seite, ohne Seite der Oberflaeche
+    if let Some(wv) = wanted.and_then(|w| app.get_webview(&w)) {
+        save_memory(&wv, false);
+        let _ = wv.show();
+        focus(&wv);
+    } else if let Some(ui) = app.get_webview("ui") {
+        focus(&ui);
     }
     Ok(())
 }
@@ -312,6 +338,7 @@ pub fn run() {
             // Installierte Chrome-Erweiterungen laden
             #[cfg(windows)]
             if let Some(ui) = app.get_webview("ui") {
+                keys_win::watch_focus(&ui);
                 extensions::load_all(app.handle(), &ui);
             }
             Ok(())
@@ -319,6 +346,11 @@ pub fn run() {
         // Minimiert: Speicher freigeben, beim Zurueckholen wieder normal
         .on_window_event(|window, ev| {
             static MINIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            #[cfg(windows)]
+            if let tauri::WindowEvent::Focused(true) = ev {
+                let shown = window.state::<Shown>().0.lock().unwrap().clone();
+                keys_win::restore_focus(window, shown);
+            }
             if let tauri::WindowEvent::Resized(_) = ev {
                 let min = window.is_minimized().unwrap_or(false);
                 if MINIMIZED.swap(min, std::sync::atomic::Ordering::Relaxed) != min {
@@ -335,6 +367,7 @@ pub fn run() {
             tab_open,
             tab_navigate,
             tab_reload,
+            tab_print,
             tab_show,
             tab_close,
             tab_layout,

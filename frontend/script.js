@@ -208,7 +208,7 @@ $('#pMenu').innerHTML = `
   <hr>
   <div class="zoom">${ic('zoom')}<span>Zoomen</span><button class="zb" data-z="-">−</button><span class="val" id="zVal">100 %</span><button class="zb" data-z="+">+</button><button class="zb full" data-toast="Vollbild">${ic('full')}</button></div>
   <hr>
-  ${item('print', 'Drucken…', 'Strg+P', 'data-toast="Drucken"')}
+  ${item('print', 'Drucken…', 'Strg+P', 'data-act="print"')}
   ${item('find', 'Suchen und bearbeiten', '', 'data-toast="Suchen"').replace('</button>', ic('chev', 'arr') + '</button>')}
   ${item('save', 'Speichern und teilen', '', 'data-toast="Speichern"').replace('</button>', ic('chev', 'arr') + '</button>')}
   ${item('tools', 'Weitere Tools', '', 'data-toast="Weitere Tools"').replace('</button>', ic('chev', 'arr') + '</button>')}
@@ -242,6 +242,7 @@ $('#pMenu').addEventListener('click', e => {
   if (a === 'newtab') { closePopups(); newTab(); }
   else if (a === 'newwin') { closePopups(); newTab(); }
   else if (a === 'incog' || a === 'tor') { closePopups(); newTab({ private: true, torKind: a }); }
+  else if (a === 'print') printPage();
   else if (a === 'settings') go({ view: 'settings', page: 'start' });
   else if (a === 'dl') { closePopups(); setTimeout(() => openPopup('pDl', $('[data-popup=pDl]')), 30); }
   else if (a === 'ext') { closePopups(); setTimeout(() => openPopup('pExt', $('[data-popup=pExt]')), 30); }
@@ -636,11 +637,35 @@ $('#tabs').addEventListener('mousedown', e => {
   else if (t !== active) switchTab(t);
 });
 $('#btnNewTab').onclick = () => newTab(active && active.private ? { private: true, torKind: active.torKind } : {});
+/* Tastenkuerzel: gelten in der Oberflaeche (keydown) und auf Webseiten (Rust meldet sie, siehe keys_win.rs) */
+const stepTab = d => { const i = tabs.indexOf(active); switchTab(tabs[(i + d + tabs.length) % tabs.length]); };
+const openVia = id => { closePopups(); setTimeout(() => openPopup(id, $(`[data-popup=${id}]`)), 30); };
+const focusUrl = () => { closePopups(); const u = $('#urlInput'); u.focus(); u.select(); };
+function printPage() { closePopups(); if (REAL && active.live && hist[hi].view === 'site') enqueue(() => invoke('tab_print', { id: active.id })); }
+const SHORTCUTS = {
+  newtab: () => { newTab(); focusUrl(); }, newwin: () => { newTab(); focusUrl(); }, incog: () => newTab({ private: true, torKind: 'incog' }),
+  closetab: () => closeTab(active), nexttab: () => stepTab(1), prevtab: () => stepTab(-1),
+  address: focusUrl, history: () => go({ view: 'settings', page: 'verlauf' }), downloads: () => openVia('pDl'),
+  reload: () => $('#btnReload').click(), back: () => $('#btnBack').click(), forward: () => $('#btnFwd').click(), print: printPage
+};
+function runShortcut(name) {
+  const n = /^tab([1-9])$/.exec(name);
+  if (n) { const t = n[1] === '9' ? tabs[tabs.length - 1] : tabs[n[1] - 1]; if (t && t !== active) switchTab(t); }
+  else if (SHORTCUTS[name]) SHORTCUTS[name]();
+}
+const CTRL_KEYS = { t: 'newtab', w: 'closetab', l: 'address', h: 'history', j: 'downloads', n: 'newwin', r: 'reload', p: 'print', Tab: 'nexttab' };
+const CTRL_SHIFT_KEYS = { n: 'incog', Tab: 'prevtab' };
+function shortcutOf(e) {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (e.altKey) return e.ctrlKey || e.shiftKey ? null : { ArrowLeft: 'back', ArrowRight: 'forward' }[k];
+  if (!e.ctrlKey) return k === 'F5' ? 'reload' : null;
+  if (e.shiftKey) return CTRL_SHIFT_KEYS[k];
+  return /^[1-9]$/.test(k) ? 'tab' + k : CTRL_KEYS[k];
+}
 document.addEventListener('keydown', e => {
-  if (!e.ctrlKey) return;
-  if (e.key === 't') { e.preventDefault(); newTab(); }
-  else if (e.key === 'w') { e.preventDefault(); closeTab(active); }
-  else if (e.key === 'Tab') { e.preventDefault(); const i = tabs.indexOf(active); switchTab(tabs[(i + (e.shiftKey ? tabs.length - 1 : 1)) % tabs.length]); }
+  const name = shortcutOf(e); if (!name) return;
+  e.preventDefault(); if (e.repeat && !/tab$/.test(name.replace(/^(new|close)tab$/, ''))) return;
+  runShortcut(name);
 });
 
 /* Fenster-Steuerung (nur in Tauri) */
@@ -713,6 +738,7 @@ if (REAL) {
   TAURI.event.listen('tab-event', e => onTabEvent(e.payload));
   TAURI.event.listen('shield-event', e => onShieldEvent(e.payload));
   TAURI.event.listen('page-click', () => closePopups());
+  TAURI.event.listen('shortcut', e => runShortcut(e.payload));
   TAURI.event.listen('ext-installed', e => { loadExtensions(); toast(e.payload ? 'Erweiterung installiert und aktiv' : 'Installation fehlgeschlagen', true); });      // Klick auf die Webseite schliesst offene Popups
   TAURI.event.listen('download-event', e => onDownload(e.payload));
   TAURI.event.listen('shield-ready', () => { if ($('#pShield').classList.contains('open')) fillShield(); });
