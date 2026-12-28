@@ -242,22 +242,20 @@ $('#pMenu').innerHTML = `
 
 const SUB = {
   autofill: subItem('key', 'Passwortmanager', '', 'data-go="autofill"') + subItem('mail', 'E-Mail-Aliase') + subItem('card', 'Zahlungen') + subItem('loc', 'Kontaktdaten'),
-  verlauf: subItem('hist', 'Verlaufsseite öffnen', 'Strg+H', 'data-go="verlauf"') + '<hr><h5>Zuletzt geöffnete Tabs</h5>' +
-    ['Rust-Browser Namensideen – Gemini|b', 'crust – Crust Search|o', 'Abstrakter dunkler Hintergrund mit fließenden weißen Linien – Unsplash|g', 'humvee – Crust Search|o', 'm4a1 – Crust Search|o', 'glock 17 – Crust Search|o']
-      .map(s => { const [t, c] = s.split('|'); return `<button class="m-item"><i class="fav ${c}"></i><span>${t}</span></button>`; }).join('') +
-    '<hr><h5>Meine Geräte</h5><div class="dim">' + ic('win') + 'Keine Tabs von anderen Geräten</div>',
+  verlauf: () => subItem('hist', 'Verlaufsseite öffnen', 'Strg+H', 'data-go="verlauf"') + '<hr><h5>Zuletzt geschlossene Tabs</h5>' +
+    (closedTabs.length ? closedTabs.map((c, i) => `<button class="m-item" data-reopen="${i}"><i class="fav">${escHtml(c.e.host.charAt(0).toUpperCase())}</i><span>${escHtml(c.e.title || c.e.host)}</span>${i ? '' : '<kbd>Strg+Umschalt+T</kbd>'}</button>`).join('') : '<div class="dim">Keine geschlossenen Tabs</div>'),
   marks: subItem('book', 'Alle Lesezeichen anzeigen', '', 'data-go="lesezeichen"') + subItem('list', 'Leseliste')
 };
 const sub = $('#pSub');
 $$('#pMenu [data-sub]').forEach(b => b.addEventListener('mouseenter', () => {
   const m = $('#pMenu'), mr = m.getBoundingClientRect(), br = b.getBoundingClientRect();
-  sub.innerHTML = SUB[b.dataset.sub];
+  const html = SUB[b.dataset.sub]; sub.innerHTML = typeof html === 'function' ? html() : html;
   sub.style.width = b.dataset.sub === 'verlauf' ? '480px' : '280px';
   sub.style.right = (innerWidth - mr.left + 6) + 'px';
   sub.style.top = Math.max(50, Math.min(br.top - 8, innerHeight - 20 - 360)) + 'px';
-  sub.classList.add('open'); $$('#pMenu .m-item').forEach(x => x.classList.remove('hot')); b.classList.add('hot');
+  sub.classList.add('open'); syncContent(); $$('#pMenu .m-item').forEach(x => x.classList.remove('hot')); b.classList.add('hot');
 }));
-sub.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go({ view: 'settings', page: b.dataset.go }); });
+sub.addEventListener('click', e => { const o = e.target.closest('[data-reopen]'); if (o) { closePopups(); return reopenTab(+o.dataset.reopen); } const b = e.target.closest('[data-go]'); if (b) go({ view: 'settings', page: b.dataset.go }); });
 $$('#pMenu .m-item:not([data-sub])').forEach(b => b.addEventListener('mouseenter', () => { sub.classList.remove('open'); $$('#pMenu .m-item').forEach(x => x.classList.remove('hot')); }));
 
 $('#pMenu').addEventListener('click', e => {
@@ -490,7 +488,7 @@ const tog = (id, label, desc, on = true) => `<div class="s-row"><div>${label}${d
 const sel = (label, v) => `<div class="s-row"><div>${label}</div><div class="s-select">${v}${ic('chev').replace('<svg class="ic "', '<svg style="width:14px;transform:rotate(90deg)" class="ic"')}</div></div>`;
 const gsel = (label, key, opts) => `<div class="s-row"><div>${label}</div><select class="s-native" data-g="${key}">${opts.map(o => `<option value="${o[0]}" ${shieldsCfg[key] === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>`;
 const toggleState = { history: true, count: true, js: false, fp: true, cookies: true, forget: false, contact: true, fb: true, tw: true };
-let startMode = 'last', ntShows = 'Instrumententafel';
+let startMode = localStorage.getItem('crust.start') === 'new' ? 'new' : 'last', ntShows = 'Instrumententafel';
 const PAGES = {
   import: () => `<h2>Aus Brave importieren</h2>
     <div class="s-card" id="impBox"><div class="s-desc"><p>Crust liest die Daten deines Brave-Profils auf diesem Rechner. Nichts wird hochgeladen, Brave bleibt unverändert.</p></div><div class="s-row"><div id="impProfiles">Suche Brave…</div></div></div>`,
@@ -507,7 +505,7 @@ const PAGES = {
       <div class="s-row"><div>Crust ist dein Standardbrowser</div></div>
       <div class="s-row"><div>Crust ist bereits angeheftet.</div></div>
       <div class="s-row" style="display:block;padding-bottom:0"><div>Beim Start</div>
-        ${[['new', 'Seite „Neuer Tab“ öffnen'], ['last', 'Zuletzt angesehene Seiten öffnen'], ['custom', 'Bestimmte Seite oder Seiten öffnen']].map(r => `<div class="radio ${startMode === r[0] ? 'on' : ''}" data-r="${r[0]}"><i></i>${r[1]}</div>`).join('')}</div></div>
+        ${[['new', 'Seite „Neuer Tab“ öffnen'], ['last', 'Zuletzt angesehene Seiten öffnen']].map(r => `<div class="radio ${startMode === r[0] ? 'on' : ''}" data-r="${r[0]}"><i></i>${r[1]}</div>`).join('')}</div></div>
     <h2>Neuer-Tab-Seite</h2>
     <div class="s-card">${sel('Neue Tab-Seite zeigt', ntShows)}<div class="s-row click" data-toast="Neue Tab-Seite anpassen"><div>Neue Tab-Seite anpassen</div>${ic('ext', 'go')}</div></div>`,
   privacy: () => `<h2>Datenschutz und Sicherheit</h2>
@@ -600,7 +598,7 @@ $('#setContent').addEventListener('change', e => {
 $('#setContent').addEventListener('click', e => {
   const go_ = e.target.closest('[data-go]'); if (go_) { go({ view: 'settings', page: go_.dataset.go }); return; }
   const dli = e.target.closest('.data-list li[data-url]'); if (dli) { navigate(dli.dataset.url); return; }
-  const r = e.target.closest('[data-r]'); if (r) { startMode = r.dataset.r; $$('.radio').forEach(x => x.classList.toggle('on', x === r)); }
+  const r = e.target.closest('[data-r]'); if (r) { startMode = r.dataset.r; localStorage.setItem('crust.start', startMode); $$('.radio').forEach(x => x.classList.toggle('on', x === r)); }
 });
 
 /* ---------- Privates Fenster (Tor) ---------- */
@@ -656,9 +654,43 @@ function switchTab(t) {
   active = t; t.lastActive = Date.now(); hist = t.hist; hi = t.hi; privateMode = t.private; torKind = t.torKind;
   clearInterval(torT); closePopups(); render(hist[hi]);
 }
+/* Sitzung: offene Tabs merken (nie private), geschlossene wieder oeffnen */
+const SESSION_KEY = 'crust.session.v1', MAX_RESTORE = 30;
+const closedTabs = [];                       // zuletzt geschlossen, neueste zuerst
+let sessionTimer, sessionReady = false;
+const cleanEntry = s => s && s.view === 'site' && typeof s.host === 'string' && /^https?:\/\//.test(s.url)
+  ? { view: 'site', host: s.host, url: s.url, title: typeof s.title === 'string' ? s.title : undefined } : null;
+const tabEntry = t => t.private ? null : cleanEntry(t.hist[t === active ? hi : t.hi]);
+function saveSession() {
+  clearTimeout(sessionTimer); if (!REAL || !sessionReady) return;
+  const open = tabs.map(t => ({ t, e: tabEntry(t) })).filter(x => x.e), at = open.findIndex(x => x.t === active);
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ tabs: open.map(x => x.e), at })); } catch {}
+}
+const saveSessionSoon = () => { clearTimeout(sessionTimer); sessionTimer = setTimeout(saveSession, 400); };
+function rememberClosed(t) {
+  const e = tabEntry(t); if (!e) return;
+  closedTabs.unshift({ e, at: tabs.indexOf(t) }); closedTabs.length = Math.min(closedTabs.length, 10);
+}
+const sleepingTab = e => ({ id: ++tabSeq, hist: [{ view: 'newtab' }, e], hi: 1, private: false, torKind: 'tor', torDone: false, lastActive: 0 });
+function reopenTab(i = 0) {
+  const c = closedTabs.splice(i, 1)[0]; if (!c) return;
+  const t = sleepingTab(c.e); tabs.splice(Math.min(Math.max(c.at, 0), tabs.length), 0, t); enterId = t.id; switchTab(t);
+}
+/* Beim Start: entweder alle Tabs (schlafend, nur der aktive laedt) oder als "zuletzt geschlossen" anbieten */
+function restoreSession() {
+  let s; try { s = JSON.parse(localStorage.getItem(SESSION_KEY)); } catch {}
+  const list = (s && Array.isArray(s.tabs) ? s.tabs : []).map(cleanEntry), good = list.filter(Boolean);
+  if (startMode === 'last' && good.length) {
+    const want = list[s.at];
+    good.slice(0, MAX_RESTORE).forEach(e => { const t = sleepingTab(e); tabs.push(t); if (e === want) active = t; });
+    const t = active; active = null; sessionReady = true;
+    if (t) switchTab(t); else newTab();
+  } else { good.slice(0, 10).forEach(e => closedTabs.push({ e, at: 99 })); sessionReady = true; newTab(); }
+}
 function closeTab(t) {
   if (t.closing || !tabs.includes(t)) return; t.closing = true;   // zweimal Strg+W waehrend der Animation: nicht den Nachbarn treffen
   const el = $(`.tab[data-id="${t.id}"]`);
+  rememberClosed(t);
   const finish = () => {
     const i = tabs.indexOf(t); tabs.splice(i, 1); clearInterval(torT);
     if (t.live) { t.live = false; enqueue(() => invoke('tab_close', { id: t.id })); }
@@ -682,6 +714,7 @@ function tabInfo(t) {
 }
 function renderTabs() {
   if (active) active.hi = hi;
+  saveSessionSoon();
   // Vorhandene Tabs nur aktualisieren statt neu zu bauen: sonst flackern Favicons und Titel beim Laden.
   // Titel kommen von fremden Seiten und werden deshalb nur als Text eingesetzt, nie als HTML.
   const box = $('#tabs'), old = new Map([...box.children].map(el => [el.dataset.id, el]));
@@ -733,7 +766,7 @@ const SHORTCUTS = {
   closetab: () => closeTab(active), nexttab: () => stepTab(1), prevtab: () => stepTab(-1),
   address: focusUrl, history: () => go({ view: 'settings', page: 'verlauf' }), downloads: () => openVia('pDl'),
   reload: () => $('#btnReload').click(), back: () => $('#btnBack').click(), forward: () => $('#btnFwd').click(), print: printPage, bookmark: toggleMark,
-  fullscreen: () => setFullscreen(!body.classList.contains('fs')), find: openFind, findnext: () => stepFind(false), findprev: () => stepFind(true), findclose: closeFind,
+  fullscreen: () => setFullscreen(!body.classList.contains('fs')), reopen: () => reopenTab(), find: openFind, findnext: () => stepFind(false), findprev: () => stepFind(true), findclose: closeFind,
   zoomin: () => setZoom(1), zoomout: () => setZoom(-1), zoomreset: () => setZoom(0)
 };
 function runShortcut(name) {
@@ -742,7 +775,7 @@ function runShortcut(name) {
   else if (SHORTCUTS[name]) SHORTCUTS[name]();
 }
 const CTRL_KEYS = { t: 'newtab', w: 'closetab', l: 'address', h: 'history', j: 'downloads', n: 'newwin', r: 'reload', p: 'print', d: 'bookmark', f: 'find', g: 'findnext', '+': 'zoomin', '-': 'zoomout', 0: 'zoomreset', Tab: 'nexttab' };
-const CTRL_SHIFT_KEYS = { n: 'incog', g: 'findprev', '+': 'zoomin', Tab: 'prevtab' };
+const CTRL_SHIFT_KEYS = { n: 'incog', t: 'reopen', g: 'findprev', '+': 'zoomin', Tab: 'prevtab' };
 function shortcutOf(e) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (e.altKey) return e.ctrlKey || e.shiftKey ? null : { ArrowLeft: 'back', ArrowRight: 'forward' }[k];
@@ -760,7 +793,7 @@ document.addEventListener('keydown', e => {
 if (window.__TAURI__) {
   const w = window.__TAURI__.window.getCurrentWindow();
   $('#winctl').hidden = false; body.classList.add('tauri');
-  $('#wMin').onclick = () => w.minimize(); $('#wMax').onclick = () => w.toggleMaximize(); $('#wClose').onclick = () => w.close();
+  $('#wMin').onclick = () => w.minimize(); $('#wMax').onclick = () => w.toggleMaximize(); $('#wClose').onclick = () => { saveSession(); w.close(); };
 }
 
 /* ---------- Echte Seiten: Content-Webviews ---------- */
@@ -864,5 +897,4 @@ if (REAL) {
   }, 30000);
 }
 
-newTab();
-if (REAL) loadMarks();
+if (REAL) { restoreSession(); addEventListener('pagehide', saveSession); loadMarks(); } else newTab();

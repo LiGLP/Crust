@@ -68,10 +68,12 @@ pub fn watch_window(window: &tauri::Window) {
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetKeyState(key: i32) -> i16;
+    fn GetAsyncKeyState(key: i32) -> i16;
     fn GetFocus() -> isize;
 }
+/// Der Zustand im eigenen Thread hinkt nach einem Fokuswechsel hinterher, deshalb zaehlt auch der echte.
 fn down(key: i32) -> bool {
-    unsafe { GetKeyState(key) < 0 }
+    unsafe { GetKeyState(key) < 0 || GetAsyncKeyState(key) < 0 }
 }
 
 /// Suchleiste offen: dann schliesst Esc sie auch von der Seite aus.
