@@ -309,7 +309,45 @@ fn load<T: for<'de> Deserialize<'de>>(app: &AppHandle, name: &str) -> Vec<T> {
     dir(app).ok().and_then(|d| fs::read_to_string(d.join(name)).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 fn store<T: Serialize>(app: &AppHandle, name: &str, v: &T) -> Result<(), String> {
-    fs::write(dir(app)?.join(name), serde_json::to_string(v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    // erst daneben schreiben, dann tauschen: ein Absturz mittendrin zerstoert die alte Datei nicht
+    let path = dir(app)?.join(name);
+    let tmp = path.with_extension("part");
+    fs::write(&tmp, serde_json::to_string(v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+/// Lesen, aendern und schreiben der Lesezeichen nie gleichzeitig.
+static MARKS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Gleiche Seite trotz Anker oder Schraegstrich am Ende (wie `markKey` in script.js).
+fn mark_key(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url).trim_end_matches('/')
+}
+
+/// Importierte Lesezeichen ergaenzen; in Crust angelegte bleiben erhalten.
+fn merge_marks(old: Vec<Bookmark>, new: &[Bookmark]) -> Vec<Bookmark> {
+    let known: std::collections::HashSet<&str> = new.iter().map(|b| mark_key(&b.url)).collect();
+    let mut out: Vec<Bookmark> = old.into_iter().filter(|b| !known.contains(mark_key(&b.url))).collect();
+    out.extend_from_slice(new);
+    out
+}
+
+/// Stern: Lesezeichen anlegen oder entfernen. Antwort: ist die Seite jetzt ein Lesezeichen?
+#[tauri::command]
+pub async fn bookmark_toggle(app: AppHandle, url: String, title: String) -> Result<bool, String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("Diese Seite kann kein Lesezeichen sein.".into());
+    }
+    let _guard = MARKS.lock().unwrap();
+    let mut v: Vec<Bookmark> = load(&app, "bookmarks.json");
+    let before = v.len();
+    v.retain(|b| mark_key(&b.url) != mark_key(&url));
+    let added = v.len() == before;
+    if added {
+        v.insert(0, Bookmark { title, url, folder: String::new() });
+    }
+    store(&app, "bookmarks.json", &v)?;
+    Ok(added)
 }
 
 // ================================================================ Befehle
@@ -415,6 +453,8 @@ fn run_import(app: &AppHandle, root: &Path, profile: &str, what: &[String]) -> (
                     }
                 }
                 rep.bookmarks = v.len();
+                let _guard = MARKS.lock().unwrap();
+                let v = merge_marks(load(app, "bookmarks.json"), &v);
                 if let Err(e) = store(app, "bookmarks.json", &v) {
                     rep.errors.push(e);
                 }
@@ -589,4 +629,19 @@ pub async fn import_passwords_csv(app: AppHandle, text: String) -> Result<usize,
     }
     store(&app, "passwords.json", &v)?;
     Ok(added)
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::*;
+    fn b(url: &str) -> Bookmark {
+        Bookmark { title: String::new(), url: url.into(), folder: String::new() }
+    }
+
+    #[test]
+    fn import_behaelt_eigene_lesezeichen() {
+        let out = merge_marks(vec![b("https://eigen.example/"), b("https://doppelt.example")], &[b("https://doppelt.example/#x"), b("https://neu.example/")]);
+        let urls: Vec<&str> = out.iter().map(|b| b.url.as_str()).collect();
+        assert_eq!(urls, ["https://eigen.example/", "https://doppelt.example/#x", "https://neu.example/"]);
+    }
 }

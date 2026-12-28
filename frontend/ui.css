@@ -359,3 +359,7 @@ body.loading .navbar::after { opacity: 1; transition: none; animation: loadbar 1
 .imp-chk input { margin-right: 8px; accent-color: #6b5ce7; }
 .imp-msg { margin-top: 12px; font-size: 12.5px; color: #8fe0a2; line-height: 1.45; }
 .imp-msg.err { color: #ffb36b; }
+
+/* Lesezeichen-Knopf: gefuellt, wenn die Seite gespeichert ist */
+#btnMark:disabled { opacity: .4; }
+#btnMark[aria-pressed=true] svg { fill: #8f86ff; stroke: #8f86ff; }

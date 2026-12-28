@@ -74,6 +74,7 @@ fn name_of(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> 
         (0x4E, false) => "newwin",      // N
         (0x4E, true) => "incog",
         (0x52, false) => "reload",      // R
+        (0x44, false) => "bookmark",    // D
         _ => return None,
     })
 }

@@ -387,6 +387,7 @@ pub fn run() {
             brave_import::import_detect,
             brave_import::import_brave,
             brave_import::bookmarks_list,
+            brave_import::bookmark_toggle,
             brave_import::history_list,
             brave_import::passwords_list,
             brave_import::password_reveal,

@@ -37,9 +37,9 @@ const ic = (k, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24"><path d=
 
 /* ---------- Toast ---------- */
 let toastT;
-function toast(msg, raw) {
+function toast(msg, raw, ms) {
   const t = $('#toast'); t.textContent = raw ? msg : msg + ' – folgt bald'; t.classList.add('show');
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), raw ? 9000 : 1800);
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms || (raw ? 9000 : 1800));
 }
 document.addEventListener('click', e => { const t = e.target.closest('[data-toast]'); if (t) { closePopups(); toast(t.dataset.toast); } });
 
@@ -67,7 +67,7 @@ function render(state) {
   $('#btnTorPill').hidden = !privateMode;
   $('#btnBack').disabled = hi === 0; $('#btnFwd').disabled = hi >= hist.length - 1;
   document.title = state.view === 'site' ? (state.title || state.host) + ' – Crust' : state.view === 'settings' ? 'Einstellungen – Crust' : privateMode ? 'Neuer privater Tab' : 'Neuer Tab – Crust';
-  updateShield(state, prev);
+  updateShield(state, prev); updateMark();
   if (state.view === 'settings') renderSettings(state.page || 'start');
   if (state.view === 'site') {
     $('#siteHost').textContent = state.host; $('#siteFav').textContent = state.host[0].toUpperCase();
@@ -112,6 +112,28 @@ function updateShield(state, prev) {
   else if (!on && prev === 'site') { sh.classList.remove('snap'); sh.classList.remove('release'); void sh.offsetWidth; sh.classList.add('release'); }
 }
 function countUp(el, n) { let i = 0; const t = setInterval(() => { el.textContent = Math.min(++i, n); if (i >= n) clearInterval(t); }, 70); }
+
+/* ---------- Lesezeichen ---------- */
+const markKey = u => u.split('#')[0].replace(/\/+$/, '');
+const marks = new Set();                     // Adressen aller Lesezeichen, damit der Knopf sofort stimmt
+const markUrl = () => { const s = hist[hi]; return REAL && s.view === 'site' && s.url && !privateMode ? s.url : null; };
+function updateMark() {
+  const b = $('#btnMark'), u = markUrl(), on = !!u && marks.has(markKey(u));
+  b.disabled = !u; b.setAttribute('aria-pressed', on); b.title = privateMode ? 'In privaten Tabs nicht verfügbar' : on ? 'Lesezeichen entfernen (Strg+D)' : 'Lesezeichen hinzufügen (Strg+D)';
+}
+async function toggleMark() {
+  const url = markUrl(); if (!url) return;
+  try {
+    const on = await invoke('bookmark_toggle', { url, title: hist[hi].title || hist[hi].host });
+    marks[on ? 'add' : 'delete'](markKey(url)); updateMark();
+    toast(on ? 'Lesezeichen gespeichert' : 'Lesezeichen entfernt', true, 1800);
+  } catch (e) { toast(String(e), true); }
+}
+async function loadMarks() {
+  try { const l = (await invoke('bookmarks_list')) || []; marks.clear(); l.forEach(b => marks.add(markKey(b.url))); } catch (e) { console.warn(e); }
+  updateMark();
+}
+$('#btnMark').onclick = toggleMark;
 
 /* ---------- Popups ---------- */
 function closePopups() { $$('.popup.open').forEach(p => p.classList.remove('open')); $('#pSub').classList.remove('open'); syncContent(); }
@@ -218,12 +240,12 @@ $('#pMenu').innerHTML = `
   ${item('x', 'Beenden', '', 'data-toast="Beenden"')}`;
 
 const SUB = {
-  autofill: subItem('key', 'Passwortmanager') + subItem('mail', 'E-Mail-Aliase') + subItem('card', 'Zahlungen') + subItem('loc', 'Kontaktdaten'),
-  verlauf: subItem('hist', 'Verlaufsseite öffnen', 'Strg+H') + '<hr><h5>Zuletzt geöffnete Tabs</h5>' +
+  autofill: subItem('key', 'Passwortmanager', '', 'data-go="autofill"') + subItem('mail', 'E-Mail-Aliase') + subItem('card', 'Zahlungen') + subItem('loc', 'Kontaktdaten'),
+  verlauf: subItem('hist', 'Verlaufsseite öffnen', 'Strg+H', 'data-go="verlauf"') + '<hr><h5>Zuletzt geöffnete Tabs</h5>' +
     ['Rust-Browser Namensideen – Gemini|b', 'crust – Crust Search|o', 'Abstrakter dunkler Hintergrund mit fließenden weißen Linien – Unsplash|g', 'humvee – Crust Search|o', 'm4a1 – Crust Search|o', 'glock 17 – Crust Search|o']
       .map(s => { const [t, c] = s.split('|'); return `<button class="m-item"><i class="fav ${c}"></i><span>${t}</span></button>`; }).join('') +
     '<hr><h5>Meine Geräte</h5><div class="dim">' + ic('win') + 'Keine Tabs von anderen Geräten</div>',
-  marks: subItem('book', 'Alle Lesezeichen anzeigen') + subItem('list', 'Leseliste')
+  marks: subItem('book', 'Alle Lesezeichen anzeigen', '', 'data-go="lesezeichen"') + subItem('list', 'Leseliste')
 };
 const sub = $('#pSub');
 $$('#pMenu [data-sub]').forEach(b => b.addEventListener('mouseenter', () => {
@@ -234,6 +256,7 @@ $$('#pMenu [data-sub]').forEach(b => b.addEventListener('mouseenter', () => {
   sub.style.top = Math.max(50, Math.min(br.top - 8, innerHeight - 20 - 360)) + 'px';
   sub.classList.add('open'); $$('#pMenu .m-item').forEach(x => x.classList.remove('hot')); b.classList.add('hot');
 }));
+sub.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go({ view: 'settings', page: b.dataset.go }); });
 $$('#pMenu .m-item:not([data-sub])').forEach(b => b.addEventListener('mouseenter', () => { sub.classList.remove('open'); $$('#pMenu .m-item').forEach(x => x.classList.remove('hot')); }));
 
 $('#pMenu').addEventListener('click', e => {
@@ -481,6 +504,7 @@ const AFTER = {
         const r = await invoke('import_brave', { profile: $('#impProfile').value, what });
         const parts = [];
         if (what.includes('history')) parts.push(`${r.history.toLocaleString('de-DE')} Verlaufseinträge`);
+        if (what.includes('bookmarks')) loadMarks();
         if (what.includes('bookmarks')) parts.push(`${r.bookmarks} Lesezeichen`);
         if (what.includes('passwords')) parts.push(`${r.passwords} Passwörter`);
         if (what.includes('cookies')) parts.push(`${r.cookies} Cookies`);
@@ -499,7 +523,7 @@ const AFTER = {
   },
   async lesezeichen() {
     const l = REAL ? await invoke('bookmarks_list') : [];
-    $('#bmList').innerHTML = l.length ? l.map(b => dataRow(b.url, b.title, (b.folder ? b.folder + ' • ' : '') + hostLabel(b.url))).join('') : '<li class="dl-empty">Keine Lesezeichen. Importiere sie aus Brave.</li>';
+    $('#bmList').innerHTML = l.length ? l.map(b => dataRow(b.url, b.title, (b.folder ? b.folder + ' • ' : '') + hostLabel(b.url))).join('') : '<li class="dl-empty">Keine Lesezeichen. Speichere eine Seite mit Strg+D oder importiere sie aus Brave.</li>';
   },
   async autofill() {
     const draw = async () => { const l = REAL ? await invoke('passwords_list') : [];
@@ -646,14 +670,14 @@ const SHORTCUTS = {
   newtab: () => { newTab(); focusUrl(); }, newwin: () => { newTab(); focusUrl(); }, incog: () => newTab({ private: true, torKind: 'incog' }),
   closetab: () => closeTab(active), nexttab: () => stepTab(1), prevtab: () => stepTab(-1),
   address: focusUrl, history: () => go({ view: 'settings', page: 'verlauf' }), downloads: () => openVia('pDl'),
-  reload: () => $('#btnReload').click(), back: () => $('#btnBack').click(), forward: () => $('#btnFwd').click(), print: printPage
+  reload: () => $('#btnReload').click(), back: () => $('#btnBack').click(), forward: () => $('#btnFwd').click(), print: printPage, bookmark: toggleMark
 };
 function runShortcut(name) {
   const n = /^tab([1-9])$/.exec(name);
   if (n) { const t = n[1] === '9' ? tabs[tabs.length - 1] : tabs[n[1] - 1]; if (t && t !== active) switchTab(t); }
   else if (SHORTCUTS[name]) SHORTCUTS[name]();
 }
-const CTRL_KEYS = { t: 'newtab', w: 'closetab', l: 'address', h: 'history', j: 'downloads', n: 'newwin', r: 'reload', p: 'print', Tab: 'nexttab' };
+const CTRL_KEYS = { t: 'newtab', w: 'closetab', l: 'address', h: 'history', j: 'downloads', n: 'newwin', r: 'reload', p: 'print', d: 'bookmark', Tab: 'nexttab' };
 const CTRL_SHIFT_KEYS = { n: 'incog', Tab: 'prevtab' };
 function shortcutOf(e) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -758,3 +782,4 @@ if (REAL) {
 }
 
 newTab();
+if (REAL) loadMarks();
