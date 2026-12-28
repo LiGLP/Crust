@@ -278,8 +278,8 @@ pub async fn ext_commit(app: AppHandle, id: String) -> Result<(), String> {
     fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     if let Some(ui) = app.get_webview("ui") {
-        let on = !switched_off(&app).contains(&id);
-        let _ = ui.with_webview(move |pw| unsafe { load_one(&pw, &dest, id, on) });
+        let a = app.clone();
+        let _ = ui.with_webview(move |pw| unsafe { load_one(&a, &pw, &dest, id) });
     }
     Ok(())
 }
@@ -359,16 +359,19 @@ unsafe fn profile7(pw: &tauri::webview::PlatformWebview) -> windows::core::Resul
 }
 
 #[cfg(windows)]
-unsafe fn load_one(pw: &tauri::webview::PlatformWebview, dir: &Path, id: String, on: bool) {
+unsafe fn load_one(app: &AppHandle, pw: &tauri::webview::PlatformWebview, dir: &Path, id: String) {
     use webview2_com::{take_pwstr, BrowserExtensionEnableCompletedHandler, ProfileAddBrowserExtensionCompletedHandler};
     use windows::core::{HSTRING, PWSTR};
     unsafe {
         let Ok(p7) = profile7(pw) else { return };
+        let app = app.clone();
         let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |_, ext| {
             let Some(ext) = ext else { return Ok(()) };
             let mut p = PWSTR::null();
             ext.Id(&mut p)?;
             LOADED.lock().unwrap().get_or_insert_default().insert(id.clone(), take_pwstr(p));
+            // Erst jetzt nachsehen: waehrend des Ladens kann der Schalter umgelegt worden sein
+            let on = !switched_off(&app).contains(&id);
             ext.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(()))))
         }));
         let _ = p7.AddBrowserExtension(&HSTRING::from(dir), &handler);
@@ -405,7 +408,6 @@ fn with_loaded(app: &AppHandle, id: &str, f: impl Fn(&webview2_com::Microsoft::W
 #[cfg(windows)]
 pub fn load_all(app: &AppHandle, ui: &tauri::Webview) {
     let Some(root) = ext_dir(app) else { return };
-    let off = switched_off(app);
     let mut list: Vec<(PathBuf, String)> = Vec::new();
     for p in fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()) {
         let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -418,10 +420,10 @@ pub fn load_all(app: &AppHandle, ui: &tauri::Webview) {
     if list.is_empty() {
         return;
     }
+    let app = app.clone();
     let _ = ui.with_webview(move |pw| unsafe {
         for (d, id) in list {
-            let on = !off.contains(&id);
-            load_one(&pw, &d, id, on);
+            load_one(&app, &pw, &d, id);
         }
     });
 }
