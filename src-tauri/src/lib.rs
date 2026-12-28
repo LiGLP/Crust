@@ -227,6 +227,12 @@ async fn tab_find(app: AppHandle, id: u32, term: Option<String>, back: bool, ope
     Ok(())
 }
 
+/// Vollbild des Fensters ein- oder ausschalten.
+#[tauri::command]
+async fn win_fullscreen(app: AppHandle, on: bool) -> Result<(), String> {
+    app.get_window("main").ok_or("Hauptfenster fehlt")?.set_fullscreen(on).map_err(|e| e.to_string())
+}
+
 /// Druckdialog der Seite.
 #[tauri::command]
 async fn tab_print(app: AppHandle, id: u32) -> Result<(), String> {
@@ -379,6 +385,9 @@ pub fn run() {
         // Minimiert: Speicher freigeben, beim Zurueckholen wieder normal
         .on_window_event(|window, ev| {
             static MINIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if let tauri::WindowEvent::CloseRequested { .. } = ev {
+                window.state::<Arc<history::History>>().save(); // letzte Besuche nicht verlieren
+            }
             if let tauri::WindowEvent::Resized(_) = ev {
                 let min = window.is_minimized().unwrap_or(false);
                 if MINIMIZED.swap(min, std::sync::atomic::Ordering::Relaxed) != min {
@@ -396,6 +405,7 @@ pub fn run() {
             tab_navigate,
             tab_reload,
             tab_print,
+            win_fullscreen,
             tab_zoom,
             tab_find,
             tab_show,

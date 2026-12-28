@@ -62,7 +62,10 @@ fn attach_inner(pw: PlatformWebview, id: u32, sh: Arc<Shields>, app: AppHandle) 
                     if args.TryGetWebMessageAsString(&mut p).is_ok() {
                         use tauri::{Emitter, Manager};
                         let msg = take_pwstr(p);
-                        if msg == "crust-click" {
+                        if msg == "crust-mid" {
+                            crate::page_win::MIDDLE_CLICK.store(crate::history::now_ms(), std::sync::atomic::Ordering::Relaxed);
+                        }
+                        if msg == "crust-click" || msg == "crust-mid" {
                             let _ = a_click.emit_to("ui", "page-click", ());
                         } else if let Some(ext) = msg.strip_prefix("crust-ext:") {
                             // Installation nur von Nachrichten der Chrome-Web-Store-Seite selbst annehmen

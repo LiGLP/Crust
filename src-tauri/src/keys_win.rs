@@ -91,6 +91,7 @@ fn name_of(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> 
             (0x74, _) => Some("reload"), // F5
             (0x72, false) => Some("findnext"), // F3
             (0x72, true) => Some("findprev"),
+            (0x7A, _) => Some("fullscreen"), // F11
             (0x1B, _) if FIND_OPEN.load(Ordering::Relaxed) => Some("findclose"),
             _ => None,
         };
@@ -108,6 +109,7 @@ fn name_of(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> 
         (0x4E, false) => "newwin",      // N
         (0x4E, true) => "incog",
         (0x52, false) => "reload",      // R
+        (0x54, true) => "reopen",
         (0x44, false) => "bookmark",    // D
         (0x46, false) => "find",        // F
         (0x47, false) => "findnext",    // G

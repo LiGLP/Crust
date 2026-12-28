@@ -229,7 +229,7 @@ $('#pMenu').innerHTML = `
   ${item('puzzle', 'Erweiterungen', '', 'data-act="ext"').replace('</button>', ic('chev', 'arr') + '</button>')}
   ${item('trash', 'Browserdaten löschen…', 'Strg+Umschalttaste+Entf', 'data-toast="Browserdaten löschen"')}
   <hr>
-  <div class="zoom">${ic('zoom')}<span>Zoomen</span><button class="zb" data-z="-">−</button><span class="val" id="zVal">100 %</span><button class="zb" data-z="+">+</button><button class="zb full" data-toast="Vollbild">${ic('full')}</button></div>
+  <div class="zoom">${ic('zoom')}<span>Zoomen</span><button class="zb" data-z="-">−</button><span class="val" id="zVal">100 %</span><button class="zb" data-z="+">+</button><button class="zb full" data-act="fullscreen" aria-label="Vollbild (F11)">${ic('full')}</button></div>
   <hr>
   ${item('print', 'Drucken…', 'Strg+P', 'data-act="print"')}
   ${item('find', 'Auf Seite suchen…', 'Strg+F', 'data-act="find"')}
@@ -238,7 +238,7 @@ $('#pMenu').innerHTML = `
   <hr>
   ${item('help', 'Hilfe', '', 'data-toast="Hilfe"').replace('</button>', ic('chev', 'arr') + '</button>')}
   ${item('gear', 'Einstellungen', '', 'data-act="settings"')}
-  ${item('x', 'Beenden', '', 'data-toast="Beenden"')}`;
+  ${item('x', 'Beenden', '', 'data-act="quit"')}`;
 
 const SUB = {
   autofill: subItem('key', 'Passwortmanager', '', 'data-go="autofill"') + subItem('mail', 'E-Mail-Aliase') + subItem('card', 'Zahlungen') + subItem('loc', 'Kontaktdaten'),
@@ -268,6 +268,8 @@ $('#pMenu').addEventListener('click', e => {
   else if (a === 'incog' || a === 'tor') { closePopups(); newTab({ private: true, torKind: a }); }
   else if (a === 'print') printPage();
   else if (a === 'find') openFind();
+  else if (a === 'fullscreen') setFullscreen(!body.classList.contains('fs'));
+  else if (a === 'quit') $('#wClose').click();
   else if (a === 'settings') go({ view: 'settings', page: 'start' });
   else if (a === 'dl') { closePopups(); setTimeout(() => openPopup('pDl', $('[data-popup=pDl]')), 30); }
   else if (a === 'ext') { closePopups(); setTimeout(() => openPopup('pExt', $('[data-popup=pExt]')), 30); }
@@ -632,7 +634,23 @@ function newTab(opts = {}) {
   const at = tabs.indexOf(active);
   tabs.splice(at < 0 ? tabs.length : at + 1, 0, t); enterId = t.id; switchTab(t);
 }
+/* Link in neuem Tab, direkt neben dem Ursprung; im Hintergrund laedt er schon, ohne den Tab zu wechseln */
+function openLink(from, url, background) {
+  let host; try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { return; }
+  const t = { id: ++tabSeq, hist: [{ view: 'site', host, url }], hi: 0, private: false, torKind: 'tor', torDone: false, lastActive: Date.now() };
+  let at = tabs.findIndex(x => x.id === from); while (at >= 0 && tabs[at + 1] && tabs[at + 1].from === from) at++;
+  t.from = from; tabs.splice(at < 0 ? tabs.length : at + 1, 0, t); enterId = t.id;
+  if (background) { ensureLive(t, t.hist[0]); syncContent(); renderTabs(); } else switchTab(t);
+}
+/* Vollbild: F11 oder ein Video auf der Seite */
+let fsPage = null;
+function setFullscreen(on) {
+  if (!REAL || on === body.classList.contains('fs')) return;
+  closePopups(); body.classList.toggle('fs', on); if (!on) fsPage = null;
+  enqueue(() => invoke('win_fullscreen', { on })); syncLayout();
+}
 function switchTab(t) {
+  if (fsPage != null && fsPage !== t.id) setFullscreen(false);
   if (active) { active.hi = hi; }
   if (active) active.lastActive = Date.now();
   active = t; t.lastActive = Date.now(); hist = t.hist; hi = t.hi; privateMode = t.private; torKind = t.torKind;
@@ -715,7 +733,7 @@ const SHORTCUTS = {
   closetab: () => closeTab(active), nexttab: () => stepTab(1), prevtab: () => stepTab(-1),
   address: focusUrl, history: () => go({ view: 'settings', page: 'verlauf' }), downloads: () => openVia('pDl'),
   reload: () => $('#btnReload').click(), back: () => $('#btnBack').click(), forward: () => $('#btnFwd').click(), print: printPage, bookmark: toggleMark,
-  find: openFind, findnext: () => stepFind(false), findprev: () => stepFind(true), findclose: closeFind,
+  fullscreen: () => setFullscreen(!body.classList.contains('fs')), find: openFind, findnext: () => stepFind(false), findprev: () => stepFind(true), findclose: closeFind,
   zoomin: () => setZoom(1), zoomout: () => setZoom(-1), zoomreset: () => setZoom(0)
 };
 function runShortcut(name) {
@@ -728,7 +746,7 @@ const CTRL_SHIFT_KEYS = { n: 'incog', g: 'findprev', '+': 'zoomin', Tab: 'prevta
 function shortcutOf(e) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (e.altKey) return e.ctrlKey || e.shiftKey ? null : { ArrowLeft: 'back', ArrowRight: 'forward' }[k];
-  if (!e.ctrlKey) return k === 'F5' ? 'reload' : k === 'F3' ? (e.shiftKey ? 'findprev' : 'findnext') : null;
+  if (!e.ctrlKey) return k === 'F5' ? 'reload' : k === 'F11' ? 'fullscreen' : k === 'F3' ? (e.shiftKey ? 'findprev' : 'findnext') : null;
   if (e.shiftKey) return CTRL_SHIFT_KEYS[k];
   return /^[1-9]$/.test(k) ? 'tab' + k : CTRL_KEYS[k];
 }
@@ -816,6 +834,13 @@ function onTabEvent(p) {
 if (REAL) {
   TAURI.event.listen('tab-event', e => onTabEvent(e.payload));
   TAURI.event.listen('tab-url', e => onTabEvent({ id: e.payload[0], url: e.payload[1], same: true }));
+  TAURI.event.listen('open-tab', e => openLink(...e.payload));
+  TAURI.event.listen('popup-blocked', () => toast('Pop-up blockiert', true, 2500));
+  TAURI.event.listen('page-fullscreen', e => {
+    const [id, on] = e.payload;
+    if (on && active.id === id && !body.classList.contains('fs')) { setFullscreen(true); fsPage = id; }
+    else if (!on && fsPage === id) setFullscreen(false);
+  });
   TAURI.event.listen('find-state', e => onFindState(e.payload));
   TAURI.event.listen('shield-event', e => onShieldEvent(e.payload));
   TAURI.event.listen('page-click', () => closePopups());

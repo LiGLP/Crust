@@ -70,7 +70,7 @@ pub struct History {
     pending: Mutex<bool>,
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -106,7 +106,7 @@ impl History {
         });
     }
 
-    fn save(&self) {
+    pub fn save(&self) {
         let Some(p) = &self.path else { return };
         let d = self.data.lock().unwrap();
         let tmp = p.with_extension("part");

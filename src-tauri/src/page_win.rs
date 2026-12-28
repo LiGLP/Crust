@@ -1,17 +1,33 @@
 //! Ereignisse einer Seite, die Tauri nicht weitergibt (WebView2): Adresswechsel ohne Neuladen
 //! (YouTube, GitHub ...), erfolgreich geladene Seiten fuer den Verlauf und die Suche auf der Seite.
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc,
+    },
+};
 
 use tauri::{AppHandle, Emitter};
 use webview2_com::{
     take_pwstr, DocumentTitleChangedEventHandler, NavigationCompletedEventHandler,
+    ContainsFullScreenElementChangedEventHandler, NewWindowRequestedEventHandler,
     SourceChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler,
     Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment15, ICoreWebView2Find, ICoreWebView2_28},
 };
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 
-use crate::history::History;
+use crate::history::{now_ms, History};
+
+/// Letzter Klick mit der mittleren Maustaste auf einer Seite: der Link gehoert in einen Hintergrund-Tab.
+pub static MIDDLE_CLICK: AtomicI64 = AtomicI64::new(0);
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetAsyncKeyState(key: i32) -> i16;
+}
 
 unsafe fn text(get: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
     let mut p = PWSTR::null();
@@ -22,6 +38,51 @@ pub fn attach(webview: &tauri::Webview, id: u32, hist: Arc<History>, app: AppHan
     let _ = webview.with_webview(move |pw| unsafe {
         let Ok(core) = pw.controller().CoreWebView2() else { return };
         let mut token = 0i64;
+        // Links, die ein neues Fenster wollen: als Tab oeffnen. Fenster mit eigener Groesse (Anmeldung
+        // ueber Google & Co.) bleiben echte Fenster, sie muessen mit der Seite sprechen koennen.
+        let a = app.clone();
+        let _ = core.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut by_user = BOOL(0);
+                args.IsUserInitiated(&mut by_user)?;
+                if !by_user.as_bool() {
+                    args.SetHandled(true)?; // Pop-up ohne Klick
+                    let _ = a.emit_to("ui", "popup-blocked", id);
+                    return Ok(());
+                }
+                let mut sized = BOOL(0);
+                if let Ok(f) = args.WindowFeatures() {
+                    f.HasSize(&mut sized)?;
+                }
+                let url = text(|p| args.Uri(p));
+                let web = crate::parse_web_url(&url).is_ok();
+                if (sized.as_bool() && web) || url.starts_with("about:blank") {
+                    return args.SetHandled(false); // wry verwirft neue Fenster sonst
+                }
+                args.SetHandled(true)?;
+                if !web {
+                    return Ok(());
+                }
+                let ctrl = GetAsyncKeyState(0x11) < 0 && GetAsyncKeyState(0x10) >= 0;
+                let background = ctrl || now_ms() - MIDDLE_CLICK.load(Ordering::Relaxed) < 1500;
+                let _ = a.emit_to("ui", "open-tab", (id, url, background));
+                Ok(())
+            })),
+            &mut token,
+        );
+        // Vollbild-Video: das Fenster zieht mit
+        let a = app.clone();
+        let _ = core.add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |wv, _| {
+                let Some(wv) = wv else { return Ok(()) };
+                let mut on = BOOL(0);
+                wv.ContainsFullScreenElement(&mut on)?;
+                let _ = a.emit_to("ui", "page-fullscreen", (id, on.as_bool()));
+                Ok(())
+            })),
+            &mut token,
+        );
         if let Ok(find) = core.cast::<ICoreWebView2_28>().and_then(|c| c.Find()) {
             let (a, b) = (app.clone(), app.clone());
             let _ = find.add_MatchCountChanged(
