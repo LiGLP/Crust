@@ -1,7 +1,7 @@
 [package]
 name = "crust"
-version = "0.1.0"
-description = "Crust – Browser-UI (noch ohne Backend)"
+version = "1.0.0"
+description = "Crust"
 edition = "2021"
 
 [lib]
@@ -23,7 +23,7 @@ adblock = { version = "0.13", default-features = false, features = ["embedded-do
 # Anfragen im WebView2 abfangen (nur Windows)
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography", "Win32_System_LibraryLoader"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography", "Win32_System_LibraryLoader", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 # Kleinere Binary = weniger Arbeitsspeicher
 [profile.release]

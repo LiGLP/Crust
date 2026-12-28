@@ -1,7 +1,12 @@
 //! Chrome-Erweiterungen: Aus dem Chrome Web Store installieren (Link oder ID), entpacken und in WebView2
 //! laden (`AddBrowserExtension`). WebView2 fuehrt Hintergrundskripte und Content-Skripte aus,
 //! zeigt aber keine Toolbar-Popups der Erweiterungen an.
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -13,6 +18,63 @@ pub struct ExtInfo {
     version: String,
     description: String,
     icon: Option<String>,
+    enabled: bool,
+    /// Was die Erweiterung darf, in Worten
+    permissions: Vec<String>,
+}
+
+/// Web-Store-ID -> ID in WebView2 (dort aus dem Ordnerpfad berechnet, deshalb verschieden).
+static LOADED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+const OFF_FILE: &str = "ext_off.json";
+fn switched_off(app: &AppHandle) -> HashSet<String> {
+    crate::shields::data_dir(app).and_then(|d| fs::read_to_string(d.join(OFF_FILE)).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Berechtigungen aus dem Manifest, wie Chrome sie vor der Installation nennt.
+fn permissions(m: &serde_json::Value) -> Vec<String> {
+    let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect() };
+    let perms = strs(&m["permissions"]);
+    let mut hosts: Vec<String> = strs(&m["host_permissions"]);
+    hosts.extend(perms.iter().filter(|p| p.contains("://") || *p == "<all_urls>").cloned());
+    for c in m["content_scripts"].as_array().into_iter().flatten() {
+        hosts.extend(strs(&c["matches"]));
+    }
+    let mut out = Vec::new();
+    let all = |h: &String| h == "<all_urls>" || h.split_once("://").is_some_and(|(_, r)| r.starts_with("*/") || r == "*");
+    if hosts.iter().any(all) {
+        out.push("Alle deine Daten auf allen Websites lesen und ändern".to_string());
+    } else if !hosts.is_empty() {
+        let mut names: Vec<String> = hosts.iter().filter_map(|h| h.split_once("://")).map(|(_, r)| r.split('/').next().unwrap_or(r).trim_start_matches("*.").to_string()).collect();
+        names.sort();
+        names.dedup();
+        let more = names.len().saturating_sub(3);
+        names.truncate(3);
+        out.push(format!("Deine Daten auf {}{} lesen und ändern", names.join(", "), if more > 0 { format!(" und {more} weiteren Websites") } else { String::new() }));
+    }
+    for (p, t) in [
+        ("history", "Deinen Browserverlauf lesen und ändern"),
+        ("tabs", "Sehen, welche Seiten du öffnest"),
+        ("webNavigation", "Sehen, welche Seiten du öffnest"),
+        ("bookmarks", "Deine Lesezeichen lesen und ändern"),
+        ("downloads", "Deine Downloads verwalten"),
+        ("cookies", "Cookies lesen und ändern"),
+        ("clipboardRead", "Die Zwischenablage lesen"),
+        ("geolocation", "Deinen Standort ermitteln"),
+        ("notifications", "Benachrichtigungen anzeigen"),
+        ("nativeMessaging", "Mit Programmen auf deinem Rechner sprechen"),
+        ("proxy", "Deine Internetverbindung umleiten"),
+        ("debugger", "Auf die Entwicklerschnittstelle zugreifen"),
+        ("management", "Andere Erweiterungen verwalten"),
+        ("privacy", "Datenschutz-Einstellungen ändern"),
+        ("declarativeNetRequest", "Inhalte auf Seiten blockieren"),
+        ("webRequest", "Netzwerkanfragen mitlesen"),
+    ] {
+        if perms.iter().any(|x| x == p) && !out.iter().any(|o| o == t) {
+            out.push(t.to_string());
+        }
+    }
+    out
 }
 
 fn ext_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -35,7 +97,7 @@ fn find_id(s: &str) -> Option<String> {
     None
 }
 
-fn valid_id(id: &str) -> bool {
+pub fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|c| (b'a'..=b'p').contains(&c))
 }
 
@@ -58,6 +120,12 @@ fn localized(dir: &Path, manifest: &serde_json::Value, s: &str) -> String {
         }
     }
     key.to_string()
+}
+
+/// Name einer entpackten Erweiterung, `None` bei Designs.
+pub fn name_of(dir: &Path) -> Option<String> {
+    let m = read_json(&dir.join("manifest.json"))?;
+    (!m["theme"].is_object()).then(|| localized(dir, &m, m["name"].as_str().unwrap_or("?")))
 }
 
 fn info(id: &str, dir: &Path) -> Option<ExtInfo> {
@@ -87,7 +155,7 @@ fn info(id: &str, dir: &Path) -> Option<ExtInfo> {
             break;
         }
     }
-    Some(ExtInfo { id: id.to_string(), name, version: m["version"].as_str().unwrap_or("").to_string(), description, icon })
+    Some(ExtInfo { id: id.to_string(), name, version: m["version"].as_str().unwrap_or("").to_string(), description, icon, enabled: true, permissions: permissions(&m) })
 }
 
 #[tauri::command]
@@ -101,6 +169,10 @@ pub async fn ext_list(app: AppHandle) -> Result<Vec<ExtInfo>, String> {
             if valid_id(&id) { info(&id, &e.path()) } else { None }
         })
         .collect();
+    let off = switched_off(&app);
+    for x in &mut out {
+        x.enabled = !off.contains(&x.id);
+    }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
 }
@@ -157,47 +229,85 @@ fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
     if to.join("manifest.json").exists() || status.map(|s| s.success()).unwrap_or(false) { Ok(()) } else { Err("Entpacken fehlgeschlagen.".into()) }
 }
 
-fn install_blocking(app: &AppHandle, input: &str) -> Result<(String, PathBuf), String> {
+fn unpack_blocking(app: &AppHandle, input: &str) -> Result<ExtInfo, String> {
     let id = find_id(input).ok_or("Keine Erweiterungs-ID gefunden. Füge den Link aus dem Chrome Web Store ein.")?;
     let root = ext_dir(app).ok_or("Kein Datenordner")?;
-    let crx = root.join(format!("{id}.crx"));
-    let tmp = root.join(format!("{id}.tmp"));
+    let (crx, zip, tmp) = (root.join(format!("{id}.crx")), root.join(format!("{id}.zip")), root.join(format!("{id}.tmp")));
     let _ = fs::remove_dir_all(&tmp);
-    download_crx(&id, &crx)?;
-    let bytes = fs::read(&crx).map_err(|e| e.to_string())?;
-    let zip_bytes = crx_to_zip(&bytes).ok_or("Das ist keine gültige Chrome-Erweiterung (.crx).")?;
-    let zip = root.join(format!("{id}.zip"));
-    fs::write(&zip, zip_bytes).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let res = unzip(&zip, &tmp);
+    let run = || -> Result<ExtInfo, String> {
+        download_crx(&id, &crx)?;
+        let bytes = fs::read(&crx).map_err(|e| e.to_string())?;
+        fs::write(&zip, crx_to_zip(&bytes).ok_or("Das ist keine gültige Chrome-Erweiterung (.crx).")?).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        unzip(&zip, &tmp)?;
+        let m = read_json(&tmp.join("manifest.json")).ok_or("In der Erweiterung fehlt die manifest.json.")?;
+        if m["theme"].is_object() {
+            return Err("Designs kann Crust nicht installieren, nur Erweiterungen.".into());
+        }
+        info(&id, &tmp).ok_or("Die Erweiterung ist beschädigt.".into())
+    };
+    let res = run();
     let _ = fs::remove_file(&crx);
     let _ = fs::remove_file(&zip);
-    if let Err(e) = res {
+    if res.is_err() {
         let _ = fs::remove_dir_all(&tmp);
-        return Err(e);
     }
+    res
+}
+
+/// Schritt 1: herunterladen und entpacken, noch nichts aktivieren. Liefert Name, Symbol und Berechtigungen.
+#[tauri::command]
+pub async fn ext_prepare(app: AppHandle, input: String) -> Result<ExtInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || unpack_blocking(&app, &input)).await.map_err(|e| e.to_string())?
+}
+
+/// Schritt 2, nach dem Ja des Menschen: uebernehmen und sofort laden.
+#[tauri::command]
+pub async fn ext_commit(app: AppHandle, id: String) -> Result<(), String> {
+    if !valid_id(&id) {
+        return Err("ungültige ID".into());
+    }
+    let root = ext_dir(&app).ok_or("Kein Datenordner")?;
+    let (tmp, dest) = (root.join(format!("{id}.tmp")), root.join(&id));
     if !tmp.join("manifest.json").exists() {
-        let _ = fs::remove_dir_all(&tmp);
-        return Err("In der Erweiterung fehlt die manifest.json.".into());
+        return Err("Die Erweiterung ist nicht vorbereitet.".into());
     }
-    let dest = root.join(&id);
-    let _ = fs::remove_dir_all(&dest); // alte Version derselben Erweiterung (liegt in unserem eigenen Ordner)
+    if dest.exists() {
+        fs::remove_dir_all(&dest).map_err(|e| e.to_string())?; // alte Version in unserem eigenen Ordner
+    }
     fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-    Ok((id, dest))
+    #[cfg(windows)]
+    if let Some(ui) = app.get_webview("ui") {
+        let on = !switched_off(&app).contains(&id);
+        let _ = ui.with_webview(move |pw| unsafe { load_one(&pw, &dest, id, on) });
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn ext_install(app: AppHandle, input: String) -> Result<String, String> {
-    let a = app.clone();
-    let (id, dest) = tauri::async_runtime::spawn_blocking(move || install_blocking(&a, &input)).await.map_err(|e| e.to_string())??;
-    // sofort aktivieren
-    #[cfg(windows)]
-    if let Some(ui) = app.get_webview("ui") {
-        let _ = ui.with_webview(move |pw| unsafe { load_one(&pw, &dest) });
+pub async fn ext_discard(app: AppHandle, id: String) -> Result<(), String> {
+    if valid_id(&id) {
+        if let Some(root) = ext_dir(&app) {
+            let _ = fs::remove_dir_all(root.join(format!("{id}.tmp")));
+        }
     }
-    #[cfg(not(windows))]
-    let _ = dest;
-    Ok(id)
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ext_enable(app: AppHandle, id: String, on: bool) -> Result<(), String> {
+    if !valid_id(&id) {
+        return Err("ungültige ID".into());
+    }
+    let mut off = switched_off(&app);
+    if on { off.remove(&id) } else { off.insert(id.clone()) };
+    crate::brave_import::store(&app, OFF_FILE, &off)?;
+    #[cfg(windows)]
+    with_loaded(&app, &id, move |e| unsafe {
+        use webview2_com::BrowserExtensionEnableCompletedHandler;
+        let _ = e.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(()))));
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -205,39 +315,129 @@ pub async fn ext_remove(app: AppHandle, id: String) -> Result<(), String> {
     if !valid_id(&id) {
         return Err("ungültige ID".into());
     }
-    let root = ext_dir(&app).ok_or("Kein Datenordner")?;
-    fs::remove_dir_all(root.join(&id)).map_err(|e| e.to_string())
+    #[cfg(windows)]
+    with_loaded(&app, &id, |e| unsafe {
+        use webview2_com::BrowserExtensionRemoveCompletedHandler;
+        let _ = e.Remove(&BrowserExtensionRemoveCompletedHandler::create(Box::new(|_| Ok(()))));
+    });
+    if let Some(m) = LOADED.lock().unwrap().as_mut() {
+        m.remove(&id);
+    }
+    let mut off = switched_off(&app);
+    if off.remove(&id) {
+        crate::brave_import::store(&app, OFF_FILE, &off)?;
+    }
+    fs::remove_dir_all(ext_dir(&app).ok_or("Kein Datenordner")?.join(&id)).map_err(|e| e.to_string())
+}
+
+/// Dem Knopf auf der Web-Store-Seite sagen, wie es steht. `busy`: Text, solange etwas laeuft.
+pub fn tell_page(app: &AppHandle, tab: u32, id: &str, busy: &str) {
+    let Some(wv) = app.get_webview(&crate::label(tab)) else { return };
+    if !wv.url().is_ok_and(|u| u.host_str() == Some("chromewebstore.google.com")) {
+        return;
+    }
+    let have = ext_dir(app).is_some_and(|d| d.join(id).join("manifest.json").exists());
+    let lit = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+    let _ = wv.eval(format!("window.__crustExt&&window.__crustExt({},{have},{})", lit(id), lit(busy)));
+}
+
+#[tauri::command]
+pub async fn ext_page_state(app: AppHandle, tab: u32, id: String, busy: String) -> Result<(), String> {
+    if valid_id(&id) {
+        tell_page(&app, tab, &id, &busy);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- WebView2
 
 #[cfg(windows)]
-unsafe fn load_one(pw: &tauri::webview::PlatformWebview, dir: &Path) {
-    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProfileAddBrowserExtensionCompletedHandler};
-    use windows::core::{Interface, HSTRING};
+unsafe fn profile7(pw: &tauri::webview::PlatformWebview) -> windows::core::Result<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Profile7> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use windows::core::Interface;
+    unsafe { pw.controller().CoreWebView2()?.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile7>() }
+}
+
+#[cfg(windows)]
+unsafe fn load_one(pw: &tauri::webview::PlatformWebview, dir: &Path, id: String, on: bool) {
+    use webview2_com::{take_pwstr, BrowserExtensionEnableCompletedHandler, ProfileAddBrowserExtensionCompletedHandler};
+    use windows::core::{HSTRING, PWSTR};
     unsafe {
-        let Ok(core) = pw.controller().CoreWebView2() else { return };
-        let Ok(c13) = core.cast::<ICoreWebView2_13>() else { return };
-        let Ok(profile) = c13.Profile() else { return };
-        let Ok(p7) = profile.cast::<ICoreWebView2Profile7>() else { return };
-        let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let Ok(p7) = profile7(pw) else { return };
+        let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |_, ext| {
+            let Some(ext) = ext else { return Ok(()) };
+            let mut p = PWSTR::null();
+            ext.Id(&mut p)?;
+            LOADED.lock().unwrap().get_or_insert_default().insert(id.clone(), take_pwstr(p));
+            ext.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(()))))
+        }));
         let _ = p7.AddBrowserExtension(&HSTRING::from(dir), &handler);
     }
+}
+
+/// Eine geladene Erweiterung in WebView2 suchen und etwas mit ihr tun.
+#[cfg(windows)]
+fn with_loaded(app: &AppHandle, id: &str, f: impl Fn(&webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2BrowserExtension) + Send + 'static) {
+    use webview2_com::{take_pwstr, ProfileGetBrowserExtensionsCompletedHandler};
+    use windows::core::PWSTR;
+    let Some(want) = LOADED.lock().unwrap().as_ref().and_then(|m| m.get(id).cloned()) else { return };
+    let Some(ui) = app.get_webview("ui") else { return };
+    let _ = ui.with_webview(move |pw| unsafe {
+        let Ok(p7) = profile7(&pw) else { return };
+        let _ = p7.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, list| {
+            let Some(list) = list else { return Ok(()) };
+            let mut n = 0;
+            list.Count(&mut n)?;
+            for i in 0..n {
+                let e = list.GetValueAtIndex(i)?;
+                let mut p = PWSTR::null();
+                e.Id(&mut p)?;
+                if take_pwstr(p) == want {
+                    f(&e);
+                }
+            }
+            Ok(())
+        })));
+    });
 }
 
 /// Beim Start alle installierten Erweiterungen laden (ein kaputtes Paket stoppt die anderen nicht).
 #[cfg(windows)]
 pub fn load_all(app: &AppHandle, ui: &tauri::Webview) {
     let Some(root) = ext_dir(app) else { return };
-    let dirs: Vec<PathBuf> = fs::read_dir(&root)
-        .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.join("manifest.json").exists() && valid_id(&p.file_name().unwrap_or_default().to_string_lossy())).collect())
-        .unwrap_or_default();
-    if dirs.is_empty() {
+    let off = switched_off(app);
+    let mut list: Vec<(PathBuf, String)> = Vec::new();
+    for p in fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()) {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if valid_id(&name) && p.join("manifest.json").exists() {
+            list.push((p, name));
+        } else if name.ends_with(".tmp") {
+            let _ = fs::remove_dir_all(&p); // nie bestaetigte Installation
+        }
+    }
+    if list.is_empty() {
         return;
     }
     let _ = ui.with_webview(move |pw| unsafe {
-        for d in &dirs {
-            load_one(&pw, d);
+        for (d, id) in list {
+            let on = !off.contains(&id);
+            load_one(&pw, &d, id, on);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn berechtigungen_in_worten() {
+        let p = permissions(&json!({"permissions": ["storage", "tabs", "webNavigation"], "host_permissions": ["<all_urls>"]}));
+        assert_eq!(p, ["Alle deine Daten auf allen Websites lesen und ändern", "Sehen, welche Seiten du öffnest"]);
+        let p = permissions(&json!({"permissions": ["https://*.a.example/*"], "content_scripts": [{"matches": ["*://b.example/*"]}]}));
+        assert_eq!(p, ["Deine Daten auf a.example, b.example lesen und ändern"]);
+        assert!(permissions(&json!({"permissions": ["storage"]})).is_empty());
+        assert!(permissions(&json!({"permissions": ["*://*/*"]}))[0].starts_with("Alle deine Daten"));
+    }
 }

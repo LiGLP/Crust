@@ -15,6 +15,9 @@ mod icons;
 mod keys_win;
 #[cfg(windows)]
 mod page_win;
+mod prefs;
+#[cfg(windows)]
+mod shell_win;
 #[cfg(windows)]
 mod win_clip;
 mod shields;
@@ -31,6 +34,9 @@ use tauri::{
 };
 
 const PREFIX: &str = "tab-";
+
+/// Adresse, mit der Windows Crust gestartet hat (einmal abholen).
+struct StartUrl(Mutex<Option<String>>);
 
 #[derive(Default, Clone, Copy)]
 struct Bounds {
@@ -126,8 +132,10 @@ fn create_tab(app: &AppHandle, sh: Arc<Shields>, dl: Arc<downloads::Downloads>, 
     let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
     let a4 = app.clone();
     let sh_page = sh.clone();
+    let store = app.state::<Arc<prefs::Store>>().inner().clone();
     let builder = WebviewBuilder::new(label(id), WebviewUrl::External(Url::parse("about:blank").unwrap()))
         .focused(false)
+        .additional_browser_args(store.args())
         // Fingerprinting-Schutz laeuft vor jedem Seitenskript, auch in iframes
         .initialization_script_for_all_frames(shields::fp_script(&sh))
         .browser_extensions_enabled(true)
@@ -186,6 +194,7 @@ fn create_tab(app: &AppHandle, sh: Arc<Shields>, dl: Arc<downloads::Downloads>, 
         shields_win::attach(&wv, id, sh, app.clone());
         keys_win::attach(&wv, app.clone());
         page_win::attach(&wv, id, app.state::<Arc<history::History>>().inner().clone(), app.clone());
+        page_win::apply_page(&wv, &store.get());
     }
     Ok(wv)
 }
@@ -258,6 +267,11 @@ async fn tab_mute(app: AppHandle, id: u32, on: bool) -> Result<(), String> {
     }
     let _ = (app, id, on);
     Ok(())
+}
+
+#[tauri::command]
+async fn start_url(s: State<'_, StartUrl>) -> Result<Option<String>, String> {
+    Ok(s.0.lock().unwrap().take())
 }
 
 /// Vollbild des Fensters ein- oder ausschalten.
@@ -394,16 +408,30 @@ async fn tab_holes(app: AppHandle, holes: Vec<HoleArg>) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    let url = {
+        let url = shell_win::url_arg(std::env::args());
+        if shell_win::hand_over(url.as_deref()) {
+            return; // Crust laeuft schon und hat die Adresse uebernommen
+        }
+        url
+    };
+    #[cfg(not(windows))]
+    let url = None;
     tauri::Builder::default()
+        .manage(StartUrl(Mutex::new(url)))
         .manage(Layout::default())
         .manage(Shown::default())
         .setup(|app| {
             // Shields: Einstellungen laden, Filterlisten im Hintergrund bauen
+            let store = prefs::Store::new(app.handle());
+            app.manage(store.clone());
             let sh = Shields::new(app.handle());
             app.manage(sh.clone());
             app.manage(downloads::Downloads::new(app.handle()));
             app.manage(history::History::new(app.handle()));
             shields::spawn_loader(app.handle().clone(), sh);
+            shields::spawn_extra(app.handle().clone());
 
             // Fenster ohne Webview + UI-Webview als Kind: so duerfen Tab-Webviews darueber liegen.
             let window = tauri::window::WindowBuilder::new(app, "main")
@@ -418,7 +446,7 @@ pub fn run() {
             // ("Ressource wird bereits verwendet"): kurz warten statt abstuerzen.
             let started = std::time::Instant::now();
             while let Err(e) = window.add_child(
-                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize().browser_extensions_enabled(true),
+                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize().browser_extensions_enabled(true).additional_browser_args(store.args()),
                 LogicalPosition::new(0.0, 0.0),
                 size,
             ) {
@@ -433,12 +461,16 @@ pub fn run() {
                 keys_win::watch_focus(&ui);
                 keys_win::watch_window(&window);
                 extensions::load_all(app.handle(), &ui);
+                page_win::apply_profile(&ui, &store.get());
+                shell_win::open_inbox(app.handle());
             }
             Ok(())
         })
         .on_window_event(|window, ev| {
             if let tauri::WindowEvent::CloseRequested { .. } = ev {
                 window.state::<Arc<history::History>>().save(); // letzte Besuche nicht verlieren
+                #[cfg(windows)]
+                shell_win::close_inbox();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -447,6 +479,17 @@ pub fn run() {
             tab_navigate,
             tab_reload,
             tab_print,
+            start_url,
+            prefs::prefs_get,
+            prefs::prefs_set,
+            prefs::app_restart,
+            prefs::app_about,
+            prefs::update_check,
+            shell_win::default_browser_get,
+            shell_win::default_browser_set,
+            shell_win::pick_folder,
+            shell_win::open_data_dir,
+            page_win::forget_site,
             tab_mute,
             win_fullscreen,
             tab_zoom,
@@ -468,7 +511,11 @@ pub fn run() {
             history::clear_data,
             history::ui_backup,
             extensions::ext_list,
-            extensions::ext_install,
+            extensions::ext_prepare,
+            extensions::ext_commit,
+            extensions::ext_discard,
+            extensions::ext_enable,
+            extensions::ext_page_state,
             extensions::ext_remove,
             brave_import::import_detect,
             brave_import::import_brave,
@@ -478,7 +525,11 @@ pub fn run() {
             history::history_enabled,
             brave_import::passwords_list,
             brave_import::password_reveal,
-            brave_import::import_passwords_csv
+            brave_import::import_passwords_csv,
+            brave_import::csv_find,
+            brave_import::csv_take,
+            brave_import::password_fill,
+            brave_import::password_delete
         ])
         .run(tauri::generate_context!())
         .expect("Crust konnte nicht gestartet werden");

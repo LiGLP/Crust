@@ -61,31 +61,26 @@ fn attach_inner(pw: PlatformWebview, id: u32, sh: Arc<Shields>, app: AppHandle) 
                 if let Some(args) = args {
                     let mut p = PWSTR::null();
                     if args.TryGetWebMessageAsString(&mut p).is_ok() {
-                        use tauri::{Emitter, Manager};
+                        use tauri::Emitter;
                         let msg = take_pwstr(p);
                         if msg == "crust-mid" {
                             crate::page_win::MIDDLE_CLICK.store(crate::history::now_ms(), std::sync::atomic::Ordering::Relaxed);
                         }
                         if msg == "crust-click" || msg == "crust-mid" {
                             let _ = a_click.emit_to("ui", "page-click", ());
-                        } else if let Some(ext) = msg.strip_prefix("crust-ext:") {
-                            // Installation nur von Nachrichten der Chrome-Web-Store-Seite selbst annehmen
+                        } else if let Some((what, ext)) = msg.strip_prefix("crust-ext-").and_then(|m| m.split_once(':')) {
+                            // Nur Nachrichten der Chrome-Web-Store-Seite selbst annehmen
                             let mut sp = PWSTR::null();
                             let from_store = args.Source(&mut sp).is_ok() && take_pwstr(sp).starts_with("https://chromewebstore.google.com/");
-                            if from_store {
-                                let (app2, ext) = (a_click.clone(), ext.to_string());
-                                tauri::async_runtime::spawn(async move {
-                                    let res = crate::extensions::ext_install(app2.clone(), ext).await;
-                                    let (ok, text) = match &res {
-                                        Ok(_) => (true, String::new()),
-                                        Err(e) => (false, e.clone()),
-                                    };
-                                    if let Some(wv) = app2.get_webview(&crate::label(id)) {
-                                        let lit = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".into());
-                                        let _ = wv.eval(format!("window.__crustExt&&window.__crustExt({ok},{lit})"));
+                            if from_store && crate::extensions::valid_id(ext) {
+                                match what {
+                                    "state" => crate::extensions::tell_page(&a_click, id, ext, ""),
+                                    // Installieren und Entfernen bestaetigt der Mensch in der Oberflaeche
+                                    "add" | "remove" => {
+                                        let _ = a_click.emit_to("ui", "ext-ask", (id, what.to_string(), ext.to_string()));
                                     }
-                                    let _ = app2.emit_to("ui", "ext-installed", ok);
-                                });
+                                    _ => {}
+                                }
                             }
                         }
                     }

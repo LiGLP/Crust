@@ -28,6 +28,7 @@
     <button class="icon-btn" id="btnBack" disabled aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
     <button class="icon-btn" id="btnFwd" disabled aria-label="Vor"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
     <button class="icon-btn" id="btnReload" aria-label="Neu laden"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
+    <button class="icon-btn" id="btnHome" hidden aria-label="Startseite" title="Startseite"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 9.500V20h12V9.500"/></svg></button>
   </div>
 
   <button class="icon-btn" id="btnMark" aria-label="Lesezeichen" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></svg></button>
@@ -36,6 +37,7 @@
     <span class="chip" id="urlChip" hidden>Crust</span>
     <svg class="ico" id="urlSearchIco" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
     <input id="urlInput" type="text" placeholder="Mit Crust suchen oder eine URL eingeben" spellcheck="false">
+    <button type="button" class="key-btn" id="btnKey" hidden aria-label="Gespeichertes Passwort einsetzen" title="Gespeichertes Passwort einsetzen"><svg class="ic" viewBox="0 0 24 24"><path d="M8 14a4 4 0 1 1 3.500-6H21v3h-2v2h-3v-2h-4.500A4 4 0 0 1 8 14z"/></svg></button>
 
     <!-- Crust Shield: grau ohne Website, weiß auf einer Website -->
     <button type="button" class="shield" id="shieldBtn" data-popup="pShield" aria-label="Crust Shields">
@@ -53,6 +55,7 @@
     <button class="icon-btn" data-popup="pMenu" aria-label="Menü"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </div>
 </header>
+<nav class="marksbar" id="marksBar" aria-label="Lesezeichenleiste" hidden></nav>
 
 <div class="body-row">
 <main class="stage" id="stage">
@@ -107,7 +110,8 @@
       <div class="set-about"><img src="crust.png" alt=""><div><b>Über Crust</b><small>v 1.0.0</small></div></div>
     </aside>
     <div class="set-main">
-      <div class="set-search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input type="text" placeholder="In den Einstellungen suchen"></div>
+      <div class="set-search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input type="text" id="setSearch" placeholder="In den Einstellungen suchen" aria-label="In den Einstellungen suchen" spellcheck="false"></div>
+      <div class="set-restart" id="setRestart" hidden><span>Einige Änderungen gelten erst nach einem Neustart.</span><button class="btn-pri small" id="setRestartGo">Jetzt neu starten</button></div>
       <div class="set-content" id="setContent"></div>
     </div>
   </section>
@@ -139,14 +143,14 @@
   <!-- Erweiterungen -->
   <div class="popup" id="pExt" style="width:340px">
     <div class="p-head"><h3>Erweiterungen</h3><button class="p-x" data-close>✕</button></div>
-    <button class="ext-store" id="extStore"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.500"/><path d="M12 8.500h8M8.500 14l-4-7M15.500 14l-4 7"/></svg><span><b>Chrome Web Store öffnen</b><small>Erweiterung suchen und mit „In Crust installieren“ hinzufügen</small></span></button>
+    <button class="ext-store" id="extStore"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.500"/><path d="M12 8.500h8M8.500 14l-4-7M15.500 14l-4 7"/></svg><span><b>Chrome Web Store öffnen</b><small>Erweiterung suchen und „Zu Crust hinzufügen“ wählen</small></span></button>
     <ul class="ext-list" id="extList"></ul>
     <form class="ext-add" id="extAdd" autocomplete="off">
       <input id="extInput" type="text" placeholder="Oder Link / ID direkt einfügen" spellcheck="false">
       <button type="submit" id="extBtn">Hinzufügen</button>
     </form>
     <p class="ext-msg" id="extMsg" hidden></p>
-    <p class="ext-note">Läuft wie in Chrome (Hintergrund- und Seitenskripte). Das Toolbar-Fenster einer Erweiterung kann Crust noch nicht anzeigen.</p>
+    <button class="p-foot between" id="extManage">Erweiterungen verwalten<svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
 
   <!-- Crust Shields -->
@@ -177,6 +181,10 @@
 
   <!-- Vorschläge der Adresszeile -->
   <div class="popup sug" id="pSug" role="listbox" aria-label="Vorschläge"></div>
+  <!-- Rückfrage vor dem Installieren oder Entfernen einer Erweiterung -->
+  <div class="popup ask" id="pAsk" role="alertdialog" aria-labelledby="askTitle"></div>
+  <!-- Gespeicherte Passwörter für diese Seite -->
+  <div class="popup menu" id="pKey" style="width:280px"></div>
   <!-- Rechtsklick auf einen Tab -->
   <div class="popup menu" id="pTab" style="width:270px"></div>
 

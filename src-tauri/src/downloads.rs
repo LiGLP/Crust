@@ -62,8 +62,7 @@ impl Downloads {
 
     /// Zielpfad bestimmen: Downloads-Ordner, vorhandene Dateien bekommen " (1)", " (2)" ...
     pub fn start(&self, app: &AppHandle, tab: u32, url: &str, suggested: &Path) -> PathBuf {
-        // CRUST_DOWNLOAD_DIR: eigener Ordner fuer Tests, wie CRUST_DATA_DIR
-        let dir = std::env::var_os("CRUST_DOWNLOAD_DIR").map(PathBuf::from).or_else(|| app.path().download_dir().ok()).or_else(|| suggested.parent().map(|p| p.to_path_buf())).unwrap_or_default();
+        let dir = folder(app).or_else(|| suggested.parent().map(|p| p.to_path_buf())).unwrap_or_default();
         let _ = fs::create_dir_all(&dir);
         let raw = suggested.file_name().and_then(|n| n.to_str()).unwrap_or("download");
         // nur der reine Dateiname, keine Pfadtricks
@@ -137,6 +136,15 @@ impl Downloads {
     fn find(&self, id: u64) -> Option<Item> {
         self.items.lock().unwrap().iter().find(|i| i.id == id).cloned()
     }
+}
+
+/// Zielordner: eingestellt, sonst der Downloads-Ordner. CRUST_DOWNLOAD_DIR: eigener Ordner fuer Tests.
+pub fn folder(app: &AppHandle) -> Option<PathBuf> {
+    let own = PathBuf::from(crate::prefs::get(app).download_dir);
+    if own.is_dir() {
+        return Some(own);
+    }
+    std::env::var_os("CRUST_DOWNLOAD_DIR").map(PathBuf::from).or_else(|| app.path().download_dir().ok())
 }
 
 fn explorer() -> std::process::Command {

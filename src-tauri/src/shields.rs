@@ -217,6 +217,8 @@ fn is_stale(p: &PathBuf) -> bool {
 
 pub struct Shields {
     engine: RwLock<Option<Engine>>,
+    /// Eigene Regeln und Zusatzlisten, nur vorhanden wenn eingestellt
+    extra: RwLock<Option<Engine>>,
     ready: RwLock<&'static str>,
     global: RwLock<SiteSettings>,
     sites: RwLock<HashMap<String, SiteSettings>>,
@@ -272,6 +274,7 @@ impl Shields {
             .unwrap_or_default();
         Arc::new(Self {
             engine: RwLock::new(None),
+            extra: RwLock::new(None),
             ready: RwLock::new("keine"),
             global: RwLock::new(saved.global),
             sites: RwLock::new(saved.sites),
@@ -324,7 +327,13 @@ impl Shields {
                     third = Some(req.is_third_party);
                     let res = engine.check_network_request(&req);
                     // Standard: nur Drittanbieter. Aggressiv: auch Anfragen der Seite selbst.
-                    if res.should_block() && (s.ads == 0 || req.is_third_party) {
+                    let mut block = res.should_block() && (s.ads == 0 || req.is_third_party);
+                    // Eigene Regeln gelten immer, auch ihre Ausnahmen (@@)
+                    if let Some(extra) = self.extra.read().unwrap().as_ref() {
+                        let own = extra.check_network_request_subset(&req, false, true);
+                        block = own.exception.is_none() && (block || own.should_block());
+                    }
+                    if block {
                         self.record_block(tab, url, kind);
                         return Decision::Block;
                     }
@@ -455,11 +464,14 @@ impl Shields {
             return None;
         }
         let guard = self.engine.read().unwrap();
-        let res = guard.as_ref()?.url_cosmetic_resources(page);
-        if res.hide_selectors.is_empty() {
+        let mut hide = guard.as_ref()?.url_cosmetic_resources(page).hide_selectors;
+        if let Some(extra) = self.extra.read().unwrap().as_ref() {
+            hide.extend(extra.url_cosmetic_resources(page).hide_selectors);
+        }
+        if hide.is_empty() {
             return None;
         }
-        Some(res.hide_selectors.iter().map(|s| format!("{s}{{display:none!important}}")).collect::<Vec<_>>().join("\n"))
+        Some(hide.iter().map(|s| format!("{s}{{display:none!important}}")).collect::<Vec<_>>().join("\n"))
     }
 
     // ------------------------------------------------------------ Zaehler / Ereignisse
@@ -574,6 +586,35 @@ pub fn spawn_loader(app: AppHandle, sh: Arc<Shields>) {
     });
 }
 
+/// Zusatzlisten, die man in den Einstellungen dazuschalten kann.
+const GERMAN: (&str, &str) = ("german.txt", "https://easylist.to/easylistgermany/easylistgermany.txt");
+const COOKIE: (&str, &str) = ("cookie.txt", "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt");
+
+/// Zweite Engine aus eigenen Regeln und Zusatzlisten bauen (im Hintergrund, eine nach der anderen).
+pub fn spawn_extra(app: AppHandle) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _ = std::thread::Builder::new().name("crust-shields-extra".into()).spawn(move || {
+        let _one = ONE.lock();
+        let p = crate::prefs::get(&app);
+        let mut texts = vec![p.extra_rules()];
+        if let Some(dir) = data_dir(&app).map(|d| d.join("lists")).filter(|d| fs::create_dir_all(d).is_ok()) {
+            for ((name, url), on) in [(GERMAN, p.list_german), (COOKIE, p.list_cookie)] {
+                let path = dir.join(name);
+                if on && is_stale(&path) {
+                    download(url, &path);
+                }
+                if on {
+                    texts.extend(fs::read_to_string(&path).ok());
+                }
+            }
+        }
+        texts.retain(|t| !t.trim().is_empty());
+        let engine = (!texts.is_empty()).then(|| build_engine(texts));
+        *app.state::<Arc<Shields>>().extra.write().unwrap() = engine;
+        let _ = app.emit_to("ui", "shield-ready", "eigene Regeln");
+    });
+}
+
 /// Kennung am Dateianfang: aendert sich die eingebaute Liste oder die Crust-Version, wird neu gebaut.
 fn cache_tag() -> [u8; 8] {
     use std::hash::{Hash, Hasher};
@@ -609,6 +650,19 @@ fn save_cache(cache: &PathBuf, engine: &Engine) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eigene_regeln_und_ausnahmen() {
+        let e = build_engine(vec!["||bad.example^\n@@||good.example^\n".into()]);
+        let ask = |u: &str| {
+            let r = Request::new(u, "https://page.example/", "script", "GET").unwrap();
+            let b = e.check_network_request_subset(&r, false, true);
+            (b.should_block(), b.exception.is_some())
+        };
+        assert_eq!(ask("https://bad.example/a.js"), (true, false));
+        assert_eq!(ask("https://good.example/a.js"), (false, true)); // hebt auch EasyList auf
+        assert_eq!(ask("https://other.example/a.js"), (false, false));
+    }
 
     #[test]
     fn cache_liefert_gleiche_entscheidungen() {
