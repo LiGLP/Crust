@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::brave_import::HistoryItem;
 
@@ -93,6 +93,19 @@ impl History {
         }
     }
 
+    /// Besuche ab `since` (ms) loeschen, auch aus dem importierten Verlauf.
+    fn forget_since(&self, app: &AppHandle, since: i64) -> Result<(), String> {
+        self.data.lock().unwrap().items.retain(|h| h.last < since);
+        self.save();
+        let mut old = crate::brave_import::imported_history(app);
+        let n = old.len();
+        old.retain(|h| h.last < since);
+        if old.len() != n {
+            crate::brave_import::store(app, "history.json", &old)?;
+        }
+        Ok(())
+    }
+
     /// Hoechstens alle 2 s schreiben, nie im UI-Thread.
     fn save_soon(self: &Arc<Self>) {
         if std::mem::replace(&mut *self.pending.lock().unwrap(), true) {
@@ -160,6 +173,48 @@ pub async fn history_enabled(hist: State<'_, Arc<History>>, set: Option<bool>) -
         hist.save();
     }
     Ok(hist.data.lock().unwrap().enabled)
+}
+
+/// "Browserdaten loeschen". `minutes` = Zeitraum, 0 = alles. `ui_state` ist der lokale Speicher der Oberflaeche
+/// (Favoriten, Sitzung ...): WebView2 loescht ihn mit den Websitedaten, script.js schreibt ihn danach zurueck.
+/// Bis dahin liegt er als Datei bereit, damit auch ein Absturz nichts kostet.
+#[tauri::command]
+pub async fn clear_data(app: AppHandle, what: Vec<String>, minutes: i64, ui_state: String) -> Result<(), String> {
+    let has = |k: &str| what.iter().any(|w| w == k);
+    let since = if minutes > 0 { now_ms() - minutes * 60_000 } else { i64::MIN };
+    if has("history") {
+        app.state::<Arc<History>>().forget_since(&app, since)?;
+    }
+    if has("downloads") {
+        app.state::<Arc<crate::downloads::Downloads>>().forget_since(since);
+    }
+    #[cfg(windows)]
+    if has("cookies") || has("cache") {
+        if has("cookies") {
+            std::fs::write(backup_path(&app)?, ui_state).map_err(|e| e.to_string())?;
+        }
+        let ui = app.get_webview("ui").ok_or("Oberflaeche fehlt")?;
+        let start = (minutes > 0).then_some(since as f64 / 1000.0);
+        crate::page_win::clear_profile(&ui, has("cookies"), has("cache"), start).await?;
+    }
+    #[cfg(not(windows))]
+    let _ = ui_state;
+    Ok(())
+}
+
+fn backup_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(crate::shields::data_dir(app).ok_or("Kein Datenordner")?.join("ui-backup.json"))
+}
+
+/// Sicherung des Oberflaechen-Speichers holen; `done` = zurueckgeschrieben, Datei entfernen.
+#[tauri::command]
+pub async fn ui_backup(app: AppHandle, done: bool) -> Result<Option<String>, String> {
+    let p = backup_path(&app)?;
+    if done {
+        let _ = std::fs::remove_file(&p);
+        return Ok(None);
+    }
+    Ok(std::fs::read_to_string(p).ok())
 }
 
 #[cfg(test)]

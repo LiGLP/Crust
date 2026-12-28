@@ -100,9 +100,8 @@ async fn tab_open(
     let window = app.get_window("main").ok_or("Hauptfenster fehlt")?;
 
     let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
-    let (a4, a5) = (app.clone(), app.clone());
+    let a4 = app.clone();
     let dl: Arc<downloads::Downloads> = downloads.inner().clone();
-    let (dl_start, dl_end) = (dl.clone(), dl);
     let sh: Arc<Shields> = shields.inner().clone();
     let sh_page = sh.clone();
     let builder = WebviewBuilder::new(label(id), WebviewUrl::External(url))
@@ -111,14 +110,9 @@ async fn tab_open(
         .browser_extensions_enabled(true)
         // Downloads: in den Downloads-Ordner, Liste fuehren
         .on_download(move |_wv, ev| {
-            match ev {
-                tauri::webview::DownloadEvent::Requested { url, destination } => {
-                    *destination = dl_start.start(&a4, url.as_str(), destination);
-                }
-                tauri::webview::DownloadEvent::Finished { url, path, success } => {
-                    dl_end.finish(&a5, url.as_str(), path.as_deref(), success);
-                }
-                _ => {}
+            // Fortschritt und Ende: page_win.rs
+            if let tauri::webview::DownloadEvent::Requested { url, destination } = ev {
+                *destination = dl.start(&a4, id, url.as_str(), destination);
             }
             true
         })
@@ -421,6 +415,9 @@ pub fn run() {
             downloads::download_open,
             downloads::download_reveal,
             downloads::downloads_clear,
+            downloads::download_cancel,
+            history::clear_data,
+            history::ui_backup,
             extensions::ext_list,
             extensions::ext_install,
             extensions::ext_remove,

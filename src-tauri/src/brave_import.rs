@@ -308,7 +308,7 @@ fn dir(app: &AppHandle) -> Result<PathBuf, String> {
 fn load<T: for<'de> Deserialize<'de>>(app: &AppHandle, name: &str) -> Vec<T> {
     dir(app).ok().and_then(|d| fs::read_to_string(d.join(name)).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
-fn store<T: Serialize>(app: &AppHandle, name: &str, v: &T) -> Result<(), String> {
+pub fn store<T: Serialize>(app: &AppHandle, name: &str, v: &T) -> Result<(), String> {
     // erst daneben schreiben, dann tauschen: ein Absturz mittendrin zerstoert die alte Datei nicht
     let path = dir(app)?.join(name);
     let tmp = path.with_extension("part");

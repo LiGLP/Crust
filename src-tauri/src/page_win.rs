@@ -1,7 +1,8 @@
 //! Ereignisse einer Seite, die Tauri nicht weitergibt (WebView2): Adresswechsel ohne Neuladen
 //! (YouTube, GitHub ...), erfolgreich geladene Seiten fuer den Verlauf und die Suche auf der Seite.
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
     sync::{
         atomic::{AtomicI64, Ordering},
@@ -9,17 +10,68 @@ use std::{
     },
 };
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::{
     take_pwstr, DocumentTitleChangedEventHandler, NavigationCompletedEventHandler,
+    BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler, StateChangedEventHandler,
     ContainsFullScreenElementChangedEventHandler, NewWindowRequestedEventHandler,
     SourceChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler,
-    Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment15, ICoreWebView2Find, ICoreWebView2_28},
+    Microsoft::Web::WebView2::Win32::*,
 };
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 
-use crate::history::{now_ms, History};
+use crate::{
+    downloads::Downloads,
+    history::{now_ms, History},
+};
+
+thread_local! {
+    /// Laufende Downloads (nur im UI-Thread, COM-Objekte).
+    static RUNNING: RefCell<HashMap<u64, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
+}
+
+pub fn cancel_download(id: u64) {
+    let op = RUNNING.with(|r| r.borrow().get(&id).cloned());
+    if let Some(op) = op {
+        let _ = unsafe { op.Cancel() };
+    }
+}
+
+/// Websitedaten und/oder Cache des Profils loeschen, ab `start` (Sekunden seit 1970) oder ganz.
+pub async fn clear_profile(ui: &tauri::Webview, cookies: bool, cache: bool, start: Option<f64>) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.with_webview(move |pw| unsafe {
+        let mut kinds = 0;
+        if cookies {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0;
+        }
+        if cache {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0;
+        }
+        let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds);
+        let done = tx.clone();
+        let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |r| {
+            let _ = done.send(r.map_err(|e| e.to_string()));
+            Ok(())
+        }));
+        let run = || -> windows::core::Result<()> {
+            let p = pw.controller().CoreWebView2()?.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile2>()?;
+            match start {
+                Some(s) => p.ClearBrowsingDataInTimeRange(kinds, s, now_ms() as f64 / 1000.0 + 1.0, &handler),
+                None => p.ClearBrowsingData(kinds, &handler),
+            }
+        };
+        if let Err(e) = run() {
+            let _ = tx.send(Err(e.to_string()));
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(60)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "Das Löschen dauert zu lange.".to_string())?
+}
 
 /// Letzter Klick mit der mittleren Maustaste auf einer Seite: der Link gehoert in einen Hintergrund-Tab.
 pub static MIDDLE_CLICK: AtomicI64 = AtomicI64::new(0);
@@ -71,6 +123,57 @@ pub fn attach(webview: &tauri::Webview, id: u32, hist: Arc<History>, app: AppHan
             })),
             &mut token,
         );
+        // Downloads: Ziel und Listeneintrag setzt `on_download` (lib.rs) kurz vorher, hier kommen
+        // Fortschritt, Ende und Abbrechen dazu.
+        if let Ok(c4) = core.cast::<ICoreWebView2_4>() {
+            let a = app.clone();
+            let _ = c4.add_DownloadStarting(
+                &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let dl = a.state::<Arc<Downloads>>().inner().clone();
+                    let Some(item) = dl.id_of(&text(|p| args.ResultFilePath(p))) else { return Ok(()) };
+                    let op = args.DownloadOperation()?;
+                    RUNNING.with(|r| r.borrow_mut().insert(item, op.clone()));
+                    let mut token = 0i64;
+                    let (d, a1, last) = (dl.clone(), a.clone(), Cell::new(0i64));
+                    op.add_BytesReceivedChanged(
+                        &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+                            let Some(op) = op else { return Ok(()) };
+                            if now_ms() - last.get() < 250 {
+                                return Ok(());
+                            }
+                            last.set(now_ms());
+                            let (mut got, mut total) = (0i64, 0i64);
+                            op.BytesReceived(&mut got)?;
+                            op.TotalBytesToReceive(&mut total)?;
+                            d.progress(&a1, item, got.max(0) as u64, total.max(0) as u64);
+                            Ok(())
+                        })),
+                        &mut token,
+                    )?;
+                    let a2 = a.clone();
+                    op.add_StateChanged(
+                        &StateChangedEventHandler::create(Box::new(move |op, _| {
+                            let Some(op) = op else { return Ok(()) };
+                            let (mut state, mut why) = Default::default();
+                            op.State(&mut state)?;
+                            op.InterruptReason(&mut why)?;
+                            let state = match (state, why) {
+                                (COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, _) => return Ok(()),
+                                (COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, _) => "done",
+                                (_, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED) => "canceled",
+                                _ => "failed",
+                            };
+                            RUNNING.with(|r| r.borrow_mut().remove(&item));
+                            dl.finish(&a2, item, state);
+                            Ok(())
+                        })),
+                        &mut token,
+                    )
+                })),
+                &mut token,
+            );
+        }
         // Vollbild-Video: das Fenster zieht mit
         let a = app.clone();
         let _ = core.add_ContainsFullScreenElementChanged(

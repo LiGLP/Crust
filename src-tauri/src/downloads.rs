@@ -19,9 +19,15 @@ pub struct Item {
     pub path: String,
     pub url: String,
     pub bytes: u64,
-    /// "running" | "done" | "failed"
+    /// "running" | "done" | "failed" | "canceled"
     pub state: String,
     pub time: u64,
+    /// erwartete Groesse, 0 = unbekannt
+    #[serde(default)]
+    pub total: u64,
+    /// Tab, der herunterlaedt (darf solange nicht schlafen gehen)
+    #[serde(default)]
+    pub tab: u32,
 }
 
 pub struct Downloads {
@@ -55,8 +61,9 @@ impl Downloads {
     }
 
     /// Zielpfad bestimmen: Downloads-Ordner, vorhandene Dateien bekommen " (1)", " (2)" ...
-    pub fn start(&self, app: &AppHandle, url: &str, suggested: &Path) -> PathBuf {
-        let dir = app.path().download_dir().ok().or_else(|| suggested.parent().map(|p| p.to_path_buf())).unwrap_or_default();
+    pub fn start(&self, app: &AppHandle, tab: u32, url: &str, suggested: &Path) -> PathBuf {
+        // CRUST_DOWNLOAD_DIR: eigener Ordner fuer Tests, wie CRUST_DATA_DIR
+        let dir = std::env::var_os("CRUST_DOWNLOAD_DIR").map(PathBuf::from).or_else(|| app.path().download_dir().ok()).or_else(|| suggested.parent().map(|p| p.to_path_buf())).unwrap_or_default();
         let _ = fs::create_dir_all(&dir);
         let raw = suggested.file_name().and_then(|n| n.to_str()).unwrap_or("download");
         // nur der reine Dateiname, keine Pfadtricks
@@ -72,13 +79,18 @@ impl Downloads {
             n += 1;
         }
         let item = Item {
-            id: now_ms(),
+            id: {
+                let v = self.items.lock().unwrap();
+                now_ms().max(v.iter().map(|i| i.id + 1).max().unwrap_or(0))
+            },
             name: path.file_name().and_then(|n| n.to_str()).unwrap_or("download").to_string(),
             path: path.to_string_lossy().to_string(),
             url: url.to_string(),
             bytes: 0,
             state: "running".into(),
             time: now_ms(),
+            total: 0,
+            tab,
         };
         {
             let mut v = self.items.lock().unwrap();
@@ -90,22 +102,36 @@ impl Downloads {
         path
     }
 
-    pub fn finish(&self, app: &AppHandle, url: &str, path: Option<&Path>, success: bool) {
-        let mut v = self.items.lock().unwrap();
-        let hit = v.iter_mut().find(|i| i.url == url && i.state == "running");
-        let Some(it) = hit else { return };
-        if let Some(p) = path {
-            it.path = p.to_string_lossy().to_string();
-            if let Some(n) = p.file_name().and_then(|n| n.to_str()) {
-                it.name = n.to_string();
-            }
+    /// Laufender Download mit diesem Zielpfad.
+    pub fn id_of(&self, path: &str) -> Option<u64> {
+        self.items.lock().unwrap().iter().find(|i| i.state == "running" && i.path == path).map(|i| i.id)
+    }
+
+    pub fn progress(&self, app: &AppHandle, id: u64, bytes: u64, total: u64) {
+        if let Some(i) = self.items.lock().unwrap().iter_mut().find(|i| i.id == id && i.state == "running") {
+            (i.bytes, i.total) = (bytes, total);
         }
-        it.bytes = fs::metadata(&it.path).map(|m| m.len()).unwrap_or(0);
-        it.state = if success { "done" } else { "failed" }.into();
+        let _ = app.emit_to("ui", "download-progress", (id, bytes, total));
+    }
+
+    pub fn finish(&self, app: &AppHandle, id: u64, state: &str) {
+        let mut v = self.items.lock().unwrap();
+        let Some(it) = v.iter_mut().find(|i| i.id == id && i.state == "running") else { return };
+        if state == "done" {
+            it.bytes = fs::metadata(&it.path).map(|m| m.len()).unwrap_or(it.bytes);
+        }
+        it.state = state.into();
         let item = it.clone();
         self.save(&v);
         drop(v);
         let _ = app.emit_to("ui", "download-event", item);
+    }
+
+    /// Eintraege ab `since` (ms) aus der Liste nehmen, Dateien bleiben.
+    pub fn forget_since(&self, since: i64) {
+        let mut v = self.items.lock().unwrap();
+        v.retain(|i| i.state == "running" || (i.time as i64) < since);
+        self.save(&v);
     }
 
     fn find(&self, id: u64) -> Option<Item> {
@@ -146,6 +172,15 @@ pub async fn download_reveal(dl: State<'_, Arc<Downloads>>, id: u64) -> Result<(
     #[cfg(not(windows))]
     c.arg(&it.path);
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn download_cancel(app: AppHandle, id: u64) -> Result<(), String> {
+    #[cfg(windows)]
+    app.run_on_main_thread(move || crate::page_win::cancel_download(id)).map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    let _ = (app, id);
+    Ok(())
 }
 
 /// Nur die Liste leeren, heruntergeladene Dateien bleiben unangetastet.

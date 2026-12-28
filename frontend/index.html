@@ -200,6 +200,20 @@
     </form>
   </div>
 
+  <!-- Browserdaten löschen -->
+  <div class="dlg-back" id="clearDlg" hidden>
+    <form class="dlg" id="clearForm" role="dialog" aria-labelledby="clearTitle">
+      <h4 id="clearTitle">Browserdaten löschen</h4>
+      <label>Zeitraum<select class="s-native" id="clearRange"><option value="60">Letzte Stunde</option><option value="1440">Letzte 24 Stunden</option><option value="10080">Letzte 7 Tage</option><option value="40320">Letzte 4 Wochen</option><option value="0">Gesamte Zeit</option></select></label>
+      <label class="chk"><input type="checkbox" value="history" checked><span>Verlauf<small>Auch der aus Brave importierte</small></span></label>
+      <label class="chk"><input type="checkbox" value="downloads"><span>Downloadliste<small>Heruntergeladene Dateien bleiben</small></span></label>
+      <label class="chk"><input type="checkbox" value="cookies"><span>Cookies und Websitedaten<small>Du wirst von den meisten Websites abgemeldet</small></span></label>
+      <label class="chk"><input type="checkbox" value="cache" checked><span>Bilder und Dateien im Cache<small>Seiten laden beim nächsten Besuch etwas langsamer</small></span></label>
+      <p class="dlg-err" id="clearErr" hidden></p>
+      <div class="dlg-btns"><button type="button" id="clearCancel">Abbrechen</button><button type="submit" class="primary" id="clearGo">Daten löschen</button></div>
+    </form>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script src="script.js"></script>

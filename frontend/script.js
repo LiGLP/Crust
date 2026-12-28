@@ -227,7 +227,7 @@ $('#pMenu').innerHTML = `
   ${item('book', 'Lesezeichen und Listen', '', 'data-sub="marks"').replace('</button>', ic('chev', 'arr') + '</button>')}
   ${item('dl', 'Downloads', 'Strg+J', 'data-act="dl"')}
   ${item('puzzle', 'Erweiterungen', '', 'data-act="ext"').replace('</button>', ic('chev', 'arr') + '</button>')}
-  ${item('trash', 'Browserdaten löschen…', 'Strg+Umschalttaste+Entf', 'data-toast="Browserdaten löschen"')}
+  ${item('trash', 'Browserdaten löschen…', 'Strg+Umschalttaste+Entf', 'data-act="clear"')}
   <hr>
   <div class="zoom">${ic('zoom')}<span>Zoomen</span><button class="zb" data-z="-">−</button><span class="val" id="zVal">100 %</span><button class="zb" data-z="+">+</button><button class="zb full" data-act="fullscreen" aria-label="Vollbild (F11)">${ic('full')}</button></div>
   <hr>
@@ -266,6 +266,7 @@ $('#pMenu').addEventListener('click', e => {
   else if (a === 'incog' || a === 'tor') { closePopups(); newTab({ private: true, torKind: a }); }
   else if (a === 'print') printPage();
   else if (a === 'find') openFind();
+  else if (a === 'clear') openClear();
   else if (a === 'fullscreen') setFullscreen(!body.classList.contains('fs'));
   else if (a === 'quit') $('#wClose').click();
   else if (a === 'settings') go({ view: 'settings', page: 'start' });
@@ -438,8 +439,16 @@ function ago(t) {
   if (s < 60) return 'gerade eben'; if (s < 3600) return `vor ${Math.floor(s / 60)} Min.`; if (s < 86400) return `vor ${Math.floor(s / 3600)} Std.`; return `vor ${Math.floor(s / 86400)} Tagen`;
 }
 const dlKind = n => { const e = (n.split('.').pop() || '').toLowerCase(); return /^(png|gif|webp|svg|bmp|ico)$/.test(e) ? 'img' : /^(jpe?g)$/.test(e) ? 'jpg' : /^(zip|rar|7z|gz|tar)$/.test(e) ? 'zip' : 'crust'; };
+const dlPct = i => i.total ? Math.min(100, i.bytes / i.total * 100).toFixed(1) : 0;
+const dlText = i => !i.bytes ? 'Wird heruntergeladen…' : i.total ? `${fmtSize(i.bytes)} von ${fmtSize(i.total)}` : fmtSize(i.bytes) + ' geladen';
+function onDownloadProgress([id, bytes, total]) {      // nur Text und Balken anfassen, nicht die Liste neu bauen
+  const i = dlItems.find(x => x.id === id), li = $(`#dlList li[data-id="${id}"]`); if (!i || i.state !== 'running') return;
+  i.bytes = bytes; i.total = total; if (!li) return;
+  li.querySelector('small').textContent = dlText(i);
+  const bar = li.querySelector('.dl-bar'); if (bar) { bar.classList.toggle('known', !!total); bar.style.setProperty('--p', dlPct(i) + '%'); }
+}
 function renderDownloads() {
-  $('#dlList').innerHTML = dlItems.length ? dlItems.map(i => `<li data-id="${i.id}" class="${i.state}"><i class="f ${dlKind(i.name)}"></i><div><b title="${escHtml(i.name)}">${escHtml(i.name)}</b><small>${i.state === 'running' ? 'Wird heruntergeladen…' : i.state === 'failed' ? 'Fehlgeschlagen' : fmtSize(i.bytes) + ' • ' + ago(i.time)}</small>${i.state === 'running' ? '<div class="dl-bar"></div>' : ''}</div>${i.state === 'done' ? '<button class="dl-show" data-show title="Im Ordner anzeigen"><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg></button>' : ''}</li>`).join('') : '<li class="dl-empty">Noch keine Downloads.</li>';
+  $('#dlList').innerHTML = dlItems.length ? dlItems.map(i => `<li data-id="${i.id}" class="${i.state}"><i class="f ${dlKind(i.name)}"></i><div><b title="${escHtml(i.name)}">${escHtml(i.name)}</b><small>${i.state === 'running' ? dlText(i) : i.state === 'canceled' ? 'Abgebrochen' : i.state === 'failed' ? 'Fehlgeschlagen' : fmtSize(i.bytes) + ' • ' + ago(i.time)}</small>${i.state === 'running' ? `<div class="dl-bar ${i.total ? 'known' : ''}" style="--p:${dlPct(i)}%"></div>` : ''}</div>${i.state === 'running' ? '<button class="dl-show" data-stop title="Abbrechen" aria-label="Download abbrechen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' : ''}${i.state === 'done' ? '<button class="dl-show" data-show title="Im Ordner anzeigen"><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg></button>' : ''}</li>`).join('') : '<li class="dl-empty">Noch keine Downloads.</li>';
   $('#dlClear').hidden = !dlItems.length;
 }
 function onDownload(it) {
@@ -450,6 +459,7 @@ function onDownload(it) {
 }
 $('#dlList').addEventListener('click', e => {
   const li = e.target.closest('li[data-id]'); if (!li) return;
+  if (e.target.closest('[data-stop]')) { invoke('download_cancel', { id: +li.dataset.id }).catch(err => toast(String(err), true)); return; }
   const id = +li.dataset.id, it = dlItems.find(x => x.id === id); if (!it || it.state !== 'done') return;
   invoke(e.target.closest('[data-show]') ? 'download_reveal' : 'download_open', { id }).catch(err => toast(String(err), true));
 });
@@ -509,7 +519,7 @@ const PAGES = {
     <h2>Neuer-Tab-Seite</h2>
     <div class="s-card">${sel('Neue Tab-Seite zeigt', ntShows)}<div class="s-row click" data-toast="Neue Tab-Seite anpassen"><div>Neue Tab-Seite anpassen</div>${ic('ext', 'go')}</div></div>`,
   privacy: () => `<h2>Datenschutz und Sicherheit</h2>
-    <div class="s-card">${tog('history', 'Verlauf speichern', 'Besuchte Seiten werden nur auf diesem Rechner gespeichert. Private Tabs nie.', toggleState.history)}</div>`,
+    <div class="s-card">${tog('history', 'Verlauf speichern', 'Besuchte Seiten werden nur auf diesem Rechner gespeichert. Private Tabs nie.', toggleState.history)}<div class="s-row"><div>Browserdaten löschen<small>Verlauf, Cookies, Cache und mehr</small></div><button class="btn-pri" id="clearOpen">Löschen…</button></div></div>`,
   schutz: () => `
     <h2>Schutz</h2>
     <div class="s-card"><div class="s-desc"><b style="font-size:14px">Werbung und Tracker blockieren</b><p style="margin-top:10px">Dies sind die Standardeinstellungen für den Schutz. Sie gelten für alle Websites, sofern Sie nicht im Schutz-Menü auf einer bestimmten Website Änderungen vornehmen. Wenn Sie die folgenden Einstellungen ändern, hat dies keine Auswirkung auf die Einstellungen die Sie auf bestimmten Websites bereits gemacht haben</p><p>Dadurch werden die meisten Anzeigen auf Websites blockiert.</p></div>
@@ -598,6 +608,7 @@ $('#setContent').addEventListener('change', e => {
 $('#setContent').addEventListener('click', e => {
   const go_ = e.target.closest('[data-go]'); if (go_) { go({ view: 'settings', page: go_.dataset.go }); return; }
   const dli = e.target.closest('.data-list li[data-url]'); if (dli) { navigate(dli.dataset.url); return; }
+  if (e.target.closest('#clearOpen')) return openClear();
   const r = e.target.closest('[data-r]'); if (r) { startMode = r.dataset.r; localStorage.setItem('crust.start', startMode); $$('.radio').forEach(x => x.classList.toggle('on', x === r)); }
 });
 
@@ -687,6 +698,33 @@ function restoreSession() {
     if (t) switchTab(t); else newTab();
   } else { good.slice(0, 10).forEach(e => closedTabs.push({ e, at: 99 })); sessionReady = true; newTab(); }
 }
+/* Browserdaten loeschen */
+const clearDlg = $('#clearDlg'), clearErr = m => { $('#clearErr').textContent = m || ''; $('#clearErr').hidden = !m; };
+function openClear() {
+  if (!REAL) return; closePopups();
+  if (hist[hi].view === 'site' || privateMode) newTab();       // die offene Seite nicht verdraengen
+  if (hist[hi].view !== 'settings' || hist[hi].page !== 'privacy') go({ view: 'settings', page: 'privacy' });
+  clearErr(''); clearDlg.hidden = false; setTimeout(() => $('#clearRange').focus(), 30);
+}
+const closeClear = () => { if (!$('#clearGo').disabled) clearDlg.hidden = true; };
+$('#clearCancel').onclick = closeClear;
+clearDlg.addEventListener('mousedown', e => { if (e.target === clearDlg) closeClear(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !clearDlg.hidden) closeClear(); });
+$('#clearForm').addEventListener('submit', async e => {
+  e.preventDefault(); const what = $$('#clearForm .chk input:checked').map(x => x.value), btn = $('#clearGo');
+  if (!what.length) return clearErr('Wähle mindestens eine Kategorie.');
+  btn.disabled = true; btn.textContent = 'Löscht…'; clearErr('');
+  try {
+    if (what.includes('history')) closedTabs.length = 0;
+    saveSession(); const keep = { ...localStorage };
+    await invoke('clear_data', { what, minutes: +$('#clearRange').value, uiState: JSON.stringify(keep) });
+    if (what.includes('cookies')) { putBack(keep); await invoke('ui_backup', { done: true }); }
+    if (what.includes('downloads')) { dlItems = (await invoke('downloads_list')) || []; renderDownloads(); }
+    btn.disabled = false; closeClear(); toast('Browserdaten gelöscht', true, 2500);
+  } catch (err) { clearErr(String(err)); }
+  btn.disabled = false; btn.textContent = 'Daten löschen';
+});
+function putBack(o) { for (const [k, v] of Object.entries(o)) localStorage.setItem(k, v); }
 function closeTab(t) {
   if (t.closing || !tabs.includes(t)) return; t.closing = true;   // zweimal Strg+W waehrend der Animation: nicht den Nachbarn treffen
   const el = $(`.tab[data-id="${t.id}"]`);
@@ -766,7 +804,7 @@ const SHORTCUTS = {
   closetab: () => closeTab(active), nexttab: () => stepTab(1), prevtab: () => stepTab(-1),
   address: focusUrl, history: () => go({ view: 'settings', page: 'verlauf' }), downloads: () => openVia('pDl'),
   reload: () => $('#btnReload').click(), back: () => $('#btnBack').click(), forward: () => $('#btnFwd').click(), print: printPage, bookmark: toggleMark,
-  fullscreen: () => setFullscreen(!body.classList.contains('fs')), reopen: () => reopenTab(), find: openFind, findnext: () => stepFind(false), findprev: () => stepFind(true), findclose: closeFind,
+  fullscreen: () => setFullscreen(!body.classList.contains('fs')), reopen: () => reopenTab(), cleardata: openClear, find: openFind, findnext: () => stepFind(false), findprev: () => stepFind(true), findclose: closeFind,
   zoomin: () => setZoom(1), zoomout: () => setZoom(-1), zoomreset: () => setZoom(0)
 };
 function runShortcut(name) {
@@ -775,7 +813,7 @@ function runShortcut(name) {
   else if (SHORTCUTS[name]) SHORTCUTS[name]();
 }
 const CTRL_KEYS = { t: 'newtab', w: 'closetab', l: 'address', h: 'history', j: 'downloads', n: 'newwin', r: 'reload', p: 'print', d: 'bookmark', f: 'find', g: 'findnext', '+': 'zoomin', '-': 'zoomout', 0: 'zoomreset', Tab: 'nexttab' };
-const CTRL_SHIFT_KEYS = { n: 'incog', t: 'reopen', g: 'findprev', '+': 'zoomin', Tab: 'prevtab' };
+const CTRL_SHIFT_KEYS = { n: 'incog', t: 'reopen', Delete: 'cleardata', g: 'findprev', '+': 'zoomin', Tab: 'prevtab' };
 function shortcutOf(e) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (e.altKey) return e.ctrlKey || e.shiftKey ? null : { ArrowLeft: 'back', ArrowRight: 'forward' }[k];
@@ -879,6 +917,7 @@ if (REAL) {
   TAURI.event.listen('page-click', () => closePopups());
   TAURI.event.listen('shortcut', e => runShortcut(e.payload));
   TAURI.event.listen('ext-installed', e => { loadExtensions(); toast(e.payload ? 'Erweiterung installiert und aktiv' : 'Installation fehlgeschlagen', true); });      // Klick auf die Webseite schliesst offene Popups
+  TAURI.event.listen('download-progress', e => onDownloadProgress(e.payload));
   TAURI.event.listen('download-event', e => onDownload(e.payload));
   TAURI.event.listen('shield-ready', () => { if ($('#pShield').classList.contains('open')) fillShield(); });
   invoke('history_enabled', { set: null }).then(v => { toggleState.history = v; }).catch(() => {});
@@ -887,7 +926,7 @@ if (REAL) {
   new ResizeObserver(syncLayout).observe($('#stage'));
   /* Speicher sparen: Hintergrund-Tabs schlafen legen */
   setInterval(() => {
-    const live = tabs.filter(t => t.live && t !== active).sort((a, b) => a.lastActive - b.lastActive);
+    const live = tabs.filter(t => t.live && t !== active && !dlItems.some(d => d.state === 'running' && d.tab === t.id)).sort((a, b) => a.lastActive - b.lastActive);
     live.forEach((t, i) => {
       if (Date.now() - (t.lastActive || 0) > SLEEP_MS || live.length - i > MAX_LIVE_BG) {
         t.live = false; t.liveUrl = null; enqueue(() => invoke('tab_close', { id: t.id }));
@@ -897,4 +936,8 @@ if (REAL) {
   }, 30000);
 }
 
+// Absturz mitten im Loeschen: Favoriten und Sitzung aus der Sicherung holen
+if (REAL && !localStorage.length) invoke('ui_backup', { done: false }).then(async b => {
+  if (!b) return; sessionReady = false; clearTimeout(sessionTimer); putBack(JSON.parse(b)); await invoke('ui_backup', { done: true }); location.reload();
+}).catch(e => console.warn(e));
 if (REAL) { restoreSession(); addEventListener('pagehide', saveSession); loadMarks(); } else newTab();
