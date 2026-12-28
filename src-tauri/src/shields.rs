@@ -365,8 +365,14 @@ impl Shields {
         self.life_saved.store(now_ms(), Ordering::Relaxed);
         let Some(p) = &self.life_store else { return };
         let l = *self.life.lock().unwrap();
+        // nicht im UI-Thread auf die Platte warten
+        static WRITING: Mutex<()> = Mutex::new(());
         if let Ok(t) = serde_json::to_string(&l) {
-            let _ = fs::write(p, t);
+            let p = p.clone();
+            std::thread::spawn(move || {
+                let _one = WRITING.lock();
+                let _ = fs::write(p, t);
+            });
         }
     }
 

@@ -30,9 +30,12 @@ pub fn focus(wv: &tauri::Webview) {
 /// Der Fokus ist auf dem leeren Hauptfenster gelandet (Alt+Tab, Tab versteckt ...):
 /// Tastatur wieder dorthin, wo sie war. Beim Hereinklicken entscheidet der Klick.
 fn restore_focus(app: &AppHandle) {
-    if down(0x01) || down(0x02) {
-        return;
+    if !(down(0x01) || down(0x02)) {
+        give_focus(app);
     }
+}
+
+fn give_focus(app: &AppHandle) {
     let shown = app.state::<crate::Shown>().0.lock().unwrap().clone();
     let target = if UI_FOCUS.load(Ordering::Relaxed) { None } else { shown };
     if let Some(wv) = target.and_then(|l| app.get_webview(&l)).or_else(|| app.get_webview("ui")) {
@@ -49,9 +52,25 @@ unsafe extern "system" {
 
 unsafe extern "system" fn on_window_message(hwnd: isize, msg: u32, w: usize, l: isize, _id: usize, app: usize) -> isize {
     const WM_SETFOCUS: u32 = 0x0007;
+    const WM_SIZE: u32 = 0x0005;
+    const SIZE_MINIMIZED: usize = 1;
+    static MINIMIZED: AtomicBool = AtomicBool::new(false);
+
+    let app: &'static AppHandle = unsafe { &*(app as *const AppHandle) };
     let r = unsafe { DefSubclassProc(hwnd, msg, w, l) };
     if msg == WM_SETFOCUS && unsafe { GetFocus() } == hwnd {
-        restore_focus(unsafe { &*(app as *const AppHandle) });
+        restore_focus(app);
+    }
+    let min = w == SIZE_MINIMIZED;
+    if msg == WM_SIZE && MINIMIZED.swap(min, Ordering::Relaxed) != min {
+        // ausserhalb der Fensternachricht; es zaehlt der Stand beim Ausfuehren
+        std::thread::spawn(move || {
+            let min = MINIMIZED.load(Ordering::Relaxed);
+            crate::set_minimized(app, min);
+            if !min {
+                give_focus(app);
+            }
+        });
     }
     r
 }

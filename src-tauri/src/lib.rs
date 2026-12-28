@@ -90,21 +90,44 @@ async fn tab_open(
     let url = parse_web_url(&url)?;
     let b = Bounds { x, y, w, h };
     *layout.0.lock().unwrap() = b;
+    // Erst fertig einrichten, dann laden: so sehen die Shields auch die allerersten Anfragen
+    let wv = match app.get_webview(&label(id)) {
+        Some(wv) => {
+            place(&wv, b);
+            wv
+        }
+        None => create_tab(&app, shields.inner().clone(), downloads.inner().clone(), id, b)?,
+    };
+    wv.navigate(url).map_err(|e| e.to_string())
+}
 
-    if let Some(wv) = app.get_webview(&label(id)) {
-        place(&wv, b);
-        wv.navigate(url).map_err(|e| e.to_string())?;
-        return Ok(());
+/// Webview schon beim Tippen der Adresse anlegen (unsichtbar): die Seite erscheint dann schneller.
+#[tauri::command]
+async fn tab_prepare(
+    app: AppHandle,
+    layout: State<'_, Layout>,
+    shields: State<'_, Arc<Shields>>,
+    downloads: State<'_, Arc<downloads::Downloads>>,
+    id: u32,
+) -> Result<(), String> {
+    if app.get_webview(&label(id)).is_none() {
+        let b = *layout.0.lock().unwrap();
+        let away = Bounds { x: -20000.0, ..b };
+        let wv = create_tab(&app, shields.inner().clone(), downloads.inner().clone(), id, away)?;
+        let _ = wv.hide();
     }
+    Ok(())
+}
 
+/// Leere Webview fuer einen Tab, fertig eingerichtet, aber noch ohne Seite und ohne Fokus.
+fn create_tab(app: &AppHandle, sh: Arc<Shields>, dl: Arc<downloads::Downloads>, id: u32, b: Bounds) -> Result<tauri::Webview, String> {
     let window = app.get_window("main").ok_or("Hauptfenster fehlt")?;
 
     let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
     let a4 = app.clone();
-    let dl: Arc<downloads::Downloads> = downloads.inner().clone();
-    let sh: Arc<Shields> = shields.inner().clone();
     let sh_page = sh.clone();
-    let builder = WebviewBuilder::new(label(id), WebviewUrl::External(url))
+    let builder = WebviewBuilder::new(label(id), WebviewUrl::External(Url::parse("about:blank").unwrap()))
+        .focused(false)
         // Fingerprinting-Schutz laeuft vor jedem Seitenskript, auch in iframes
         .initialization_script_for_all_frames(shields::fp_script(&sh))
         .browser_extensions_enabled(true)
@@ -131,6 +154,9 @@ async fn tab_open(
         .on_page_load(move |wv, payload| {
             let loading = matches!(payload.event(), PageLoadEvent::Started);
             let url = payload.url().to_string();
+            if url == "about:blank" {
+                return;
+            }
             if loading {
                 sh_page.page_started(id, &url);
             } else {
@@ -145,20 +171,23 @@ async fn tab_open(
             let _ = a2.emit("tab-event", TabEvent { id, url: Some(url), title: None, loading: Some(loading) });
         })
         .on_document_title_changed(move |_wv, title| {
+            if title == "about:blank" {
+                return;
+            }
             let _ = a3.emit("tab-event", TabEvent { id, url: None, title: Some(title), loading: None });
         });
 
-    let _wv = window
+    let wv = window
         .add_child(builder, LogicalPosition::new(b.x, b.y), LogicalSize::new(b.w.max(1.0), b.h.max(1.0)))
         .map_err(|e| e.to_string())?;
     // Shields: Anfragen dieser Webview vor dem Laden pruefen (WebView2)
     #[cfg(windows)]
     {
-        shields_win::attach(&_wv, id, sh, app.clone());
-        keys_win::attach(&_wv, app.clone());
-        page_win::attach(&_wv, id, app.state::<Arc<history::History>>().inner().clone(), app.clone());
+        shields_win::attach(&wv, id, sh, app.clone());
+        keys_win::attach(&wv, app.clone());
+        page_win::attach(&wv, id, app.state::<Arc<history::History>>().inner().clone(), app.clone());
     }
-    Ok(())
+    Ok(wv)
 }
 
 #[tauri::command]
@@ -225,6 +254,19 @@ async fn tab_find(app: AppHandle, id: u32, term: Option<String>, back: bool, ope
 #[tauri::command]
 async fn win_fullscreen(app: AppHandle, on: bool) -> Result<(), String> {
     app.get_window("main").ok_or("Hauptfenster fehlt")?.set_fullscreen(on).map_err(|e| e.to_string())
+}
+
+/// Minimiert: Oberflaeche und Seite pausieren (keine Animationen, kein Zeichnen) und Speicher freigeben,
+/// beim Zurueckholen wieder normal. Hintergrund-Tabs bleiben immer sparsam.
+#[cfg(windows)]
+pub(crate) fn set_minimized(app: &AppHandle, min: bool) {
+    let shown = app.state::<Shown>().0.lock().unwrap().clone();
+    for (name, wv) in app.webviews() {
+        if name == "ui" || Some(&name) == shown.as_ref() {
+            save_memory(&wv, min);
+            let _ = if min { wv.hide() } else { wv.show() };
+        }
+    }
 }
 
 /// Druckdialog der Seite.
@@ -362,11 +404,19 @@ pub fn run() {
                 .center()
                 .build()?;
             let size = window.inner_size()?;
-            window.add_child(
+            // Direkt nach dem Schliessen neu gestartet, raeumt WebView2 das Profil manchmal noch auf
+            // ("Ressource wird bereits verwendet"): kurz warten statt abstuerzen.
+            let started = std::time::Instant::now();
+            while let Err(e) = window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize().browser_extensions_enabled(true),
                 LogicalPosition::new(0.0, 0.0),
                 size,
-            )?;
+            ) {
+                if started.elapsed().as_secs() >= 10 {
+                    return Err(e.into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
             // Installierte Chrome-Erweiterungen laden
             #[cfg(windows)]
             if let Some(ui) = app.get_webview("ui") {
@@ -376,26 +426,14 @@ pub fn run() {
             }
             Ok(())
         })
-        // Minimiert: Speicher freigeben, beim Zurueckholen wieder normal
         .on_window_event(|window, ev| {
-            static MINIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if let tauri::WindowEvent::CloseRequested { .. } = ev {
                 window.state::<Arc<history::History>>().save(); // letzte Besuche nicht verlieren
-            }
-            if let tauri::WindowEvent::Resized(_) = ev {
-                let min = window.is_minimized().unwrap_or(false);
-                if MINIMIZED.swap(min, std::sync::atomic::Ordering::Relaxed) != min {
-                    let shown = window.state::<Shown>().0.lock().unwrap().clone();
-                    for (name, wv) in window.app_handle().webviews() {
-                        // Hintergrund-Tabs bleiben auch nach dem Zurueckholen sparsam
-                        let visible = name == "ui" || Some(&name) == shown.as_ref();
-                        save_memory(&wv, min || !visible);
-                    }
-                }
             }
         })
         .invoke_handler(tauri::generate_handler![
             tab_open,
+            tab_prepare,
             tab_navigate,
             tab_reload,
             tab_print,

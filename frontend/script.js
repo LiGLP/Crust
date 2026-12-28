@@ -3,7 +3,13 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const body = document.body;
 
 /* ---------- Tauri-Bruecke (echte Seiten) ---------- */
-const TAURI = window.__TAURI__;
+// Schlanke eigene Bruecke: Tauris fertiges Skript (42 KB) wuerde sonst in jede besuchte Seite eingebaut.
+const TI = window.__TAURI_INTERNALS__;
+const TAURI = TI && {
+  core: { invoke: (cmd, args) => TI.invoke(cmd, args) },
+  event: { listen: (event, cb) => TI.invoke('plugin:event|listen', { event, target: { kind: 'Any' }, handler: TI.transformCallback(cb) }) },
+  win: cmd => TI.invoke('plugin:window|' + cmd, { label: 'main' })
+};
 const REAL = !!TAURI;                       // true = in der Tauri-App, false = reine Browser-Vorschau
 if (REAL) body.classList.add('real');
 const invoke = REAL ? TAURI.core.invoke : async () => {};
@@ -660,7 +666,7 @@ function setFullscreen(on) {
 }
 function switchTab(t) {
   if (fsPage != null && fsPage !== t.id) setFullscreen(false);
-  if (active) { active.hi = hi; }
+  if (active) { active.hi = hi; if (active !== t) dropPrepared(active); }
   if (active) active.lastActive = Date.now();
   active = t; t.lastActive = Date.now(); hist = t.hist; hi = t.hi; privateMode = t.private; torKind = t.torKind;
   clearInterval(torT); closePopups(); render(hist[hi]);
@@ -731,7 +737,7 @@ function closeTab(t) {
   rememberClosed(t);
   const finish = () => {
     const i = tabs.indexOf(t); tabs.splice(i, 1); clearInterval(torT);
-    if (t.live) { t.live = false; enqueue(() => invoke('tab_close', { id: t.id })); }
+    if (t.live) { t.live = false; enqueue(() => invoke('tab_close', { id: t.id })); } else dropPrepared(t);
     if (!tabs.length) { active = null; newTab(); return; }
     if (t === active) switchTab(tabs[Math.min(i, tabs.length - 1)]); else renderTabs();
   };
@@ -828,10 +834,9 @@ document.addEventListener('keydown', e => {
 });
 
 /* Fenster-Steuerung (nur in Tauri) */
-if (window.__TAURI__) {
-  const w = window.__TAURI__.window.getCurrentWindow();
+if (REAL) {
   $('#winctl').hidden = false; body.classList.add('tauri');
-  $('#wMin').onclick = () => w.minimize(); $('#wMax').onclick = () => w.toggleMaximize(); $('#wClose').onclick = () => { saveSession(); w.close(); };
+  $('#wMin').onclick = () => TAURI.win('minimize'); $('#wMax').onclick = () => TAURI.win('toggle_maximize'); $('#wClose').onclick = () => { saveSession(); TAURI.win('close'); };
 }
 
 /* ---------- Echte Seiten: Content-Webviews ---------- */
@@ -842,8 +847,16 @@ function syncLayout() {
   if (!REAL || layoutQueued) return; layoutQueued = true;
   requestAnimationFrame(() => { layoutQueued = false; const r = stageRect(); enqueue(() => invoke('tab_layout', r)); lastHoles = ''; syncContent(); });
 }
+/* Beim Tippen schon eine leere Webview fuer diesen Tab anlegen, spart Zeit beim Laden */
+function prepareTab() {
+  const t = active; if (!REAL || t.private || t.live || t.prepared || hist[hi].view !== 'newtab') return;
+  t.prepared = true; enqueue(() => invoke('tab_prepare', { id: t.id }));
+}
+function dropPrepared(t) { if (t && t.prepared && !t.live) { t.prepared = false; enqueue(() => invoke('tab_close', { id: t.id })); } }
+['#searchInput', '#urlInput'].forEach(s => $(s).addEventListener('input', prepareTab));
 function ensureLive(t, st) {
   if (!t.live) {
+    t.prepared = false;
     t.live = true; t.liveUrl = st.url; t.navAt = Date.now(); lastShown = undefined; setLoading(t, true);
     const r = stageRect(); enqueue(() => invoke('tab_open', { id: t.id, url: st.url, ...r }));
     t.zoom = 100; applyZoom(t, st.host);
@@ -859,6 +872,7 @@ function syncContent() {
   const st = hist[hi], onSite = st.view === 'site' && !active.private;
   if (onSite) ensureLive(active, st);
   else if (active.live) { active.live = false; active.liveUrl = null; enqueue(() => invoke('tab_close', { id: active.id })); lastShown = undefined; }
+  if (!onSite && st.view !== 'newtab') dropPrepared(active);
   const want = onSite ? active.id : null;
   if (findTab != null && (want !== findTab || findUrl !== st.url)) return closeFind();   // andere Seite: Suche beenden
   if (want !== lastShown) { lastShown = want; enqueue(() => invoke('tab_show', { id: want })); }

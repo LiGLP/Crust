@@ -40,7 +40,6 @@ fn attach_inner(pw: PlatformWebview, id: u32, sh: Arc<Shields>, app: AppHandle) 
         // Nur Arten abfangen, in denen Werbung und Tracker stecken – Schriften und CSS laufen ungebremst.
         let all = HSTRING::from("*");
         for ctx in [
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, // nur fuer die HTTPS-Hochstufung
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
@@ -51,6 +50,8 @@ fn attach_inner(pw: PlatformWebview, id: u32, sh: Arc<Shields>, app: AppHandle) 
         ] {
             let _ = core.AddWebResourceRequestedFilter(&all, ctx);
         }
+        // Dokumente nur fuer die HTTPS-Hochstufung: https-Seiten laden ohne diesen Umweg
+        let _ = core.AddWebResourceRequestedFilter(&HSTRING::from("http://*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
 
         // --- Klick auf die Seite: Popups der Oberflaeche schliessen
         let a_click = app.clone();
@@ -159,7 +160,7 @@ fn attach_inner(pw: PlatformWebview, id: u32, sh: Arc<Shields>, app: AppHandle) 
         );
 
         // --- Hochstufung schlug fehl (Server kann kein https)? Dann zurueck auf http.
-        let (s2, a2) = (sh, app);
+        let s2 = sh;
         let mut token2 = 0i64;
         let _ = core.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
@@ -179,8 +180,6 @@ fn attach_inner(pw: PlatformWebview, id: u32, sh: Arc<Shields>, app: AppHandle) 
                         }
                     }
                 }
-                s2.page_finished(id);
-                s2.emit(&a2, id, true);
                 Ok(())
             })),
             &mut token2,
