@@ -68,6 +68,7 @@ pub struct History {
     data: Mutex<Data>,
     path: Option<PathBuf>,
     pending: Mutex<bool>,
+    writing: Mutex<()>,
     /// history.json, beim ersten Gebrauch gelesen
     imported: Mutex<Option<Vec<HistoryItem>>>,
 }
@@ -80,7 +81,7 @@ impl History {
     pub fn new(app: &AppHandle) -> Arc<Self> {
         let path = crate::shields::data_dir(app).map(|d| d.join("visits.json"));
         let data = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Self { data: Mutex::new(data), path, pending: Mutex::new(false), imported: Mutex::new(None) })
+        Arc::new(Self { data: Mutex::new(data), path, pending: Mutex::new(false), writing: Mutex::new(()), imported: Mutex::new(None) })
     }
 
     pub fn visit(self: &Arc<Self>, url: &str, title: &str) {
@@ -128,9 +129,11 @@ impl History {
 
     pub fn save(&self) {
         let Some(p) = &self.path else { return };
-        let d = self.data.lock().unwrap();
+        // Beim Schreiben ist nur `writing` gesperrt: Besuche melden sich im UI-Thread, der nie auf die Platte warten soll
+        let _one = self.writing.lock().unwrap();
+        let text = serde_json::to_string(&*self.data.lock().unwrap());
         let tmp = p.with_extension("part");
-        if let Ok(t) = serde_json::to_string(&*d) {
+        if let Ok(t) = text {
             if std::fs::write(&tmp, t).is_ok() {
                 let _ = std::fs::rename(&tmp, p);
             }

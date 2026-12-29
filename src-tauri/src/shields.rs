@@ -709,7 +709,7 @@ pub fn cosmetic_script(css: &str) -> String {
     format!(
         "(()=>{{try{{const c={lit};let s=document.getElementById('__crust_hide');\
          if(!s){{s=document.createElement('style');s.id='__crust_hide';(document.head||document.documentElement).appendChild(s)}}\
-         s.textContent=c}}catch(e){{}}}})()"
+         if(s.textContent!==c)s.textContent=c}}catch(e){{}}}})()"
     )
 }
 
