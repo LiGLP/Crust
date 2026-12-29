@@ -1009,7 +1009,7 @@ function newTab(opts = {}) {
 /* Link in neuem Tab, direkt neben dem Ursprung; im Hintergrund laedt er schon, ohne den Tab zu wechseln */
 function openLink(from, url, background) {
   let host; try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { return; }
-  const t = { id: ++tabSeq, hist: [{ view: 'site', host, url }], hi: 0, private: false, torKind: 'tor', torDone: false, lastActive: Date.now() };
+  const t = { ...takeSpare(), hist: [{ view: 'site', host, url }], hi: 0, private: false, torKind: 'tor', torDone: false, lastActive: Date.now() };
   let at = tabs.findIndex(x => x.id === from); while (at >= 0 && tabs[at + 1] && tabs[at + 1].from === from) at++;
   t.from = from; tabs.splice(at < 0 ? tabs.length : at + 1, 0, t); enterId = t.id;
   if (background) { ensureLive(t, t.hist[0]); syncContent(); renderTabs(); } else switchTab(t);
@@ -1249,11 +1249,27 @@ function syncLayout() {
   if (!REAL || layoutQueued) return; layoutQueued = true;
   requestAnimationFrame(() => { layoutQueued = false; const r = stageRect(); enqueue(() => invoke('tab_layout', r)); lastHoles = ''; syncContent(); });
 }
-/* Beim Tippen schon eine leere Webview fuer diesen Tab anlegen, spart Zeit beim Laden */
-function prepareTab() {
-  const t = active; if (!REAL || t.private || t.live || t.prepared || hist[hi].view !== 'newtab') return;
+/* Ist absehbar, dass gleich eine Seite geladen wird (Tippen, Zeigen auf einen Favoriten oder schlafenden Tab,
+   Klick auf einen Link in neuem Tab), schon eine leere Webview anlegen: ihr Start ist der langsamste Teil. */
+function prepareTab() { prepare(active); }
+function prepare(t) {
+  if (!REAL || !t || t.private || t.live || t.prepared || t.closing || t.hist[t === active ? hi : t.hi].view !== (t === active ? 'newtab' : 'site')) return;
   t.prepared = true; enqueue(() => invoke('tab_prepare', { id: t.id }));
 }
+let spare = null, spareTimer, intentTimer;   // spare: Webview fuer den naechsten Link in neuem Tab
+function prepareSpare() {
+  if (!REAL) return; clearTimeout(spareTimer); spareTimer = setTimeout(() => { dropPrepared(spare); spare = null; }, 3000);
+  if (!spare) { spare = { id: ++tabSeq, prepared: true }; const { id } = spare; enqueue(() => invoke('tab_prepare', { id })); }
+}
+function takeSpare() { const s = spare; spare = null; clearTimeout(spareTimer); return s ? { id: s.id, prepared: true } : { id: ++tabSeq }; }
+document.addEventListener('pointerover', e => {
+  const el = e.target.closest('.tile[data-i], #marksBar [data-m], .tab'); clearTimeout(intentTimer); if (!el) return;
+  intentTimer = setTimeout(() => {                      // nur wer verweilt, will wohl klicken
+    const t = el.classList.contains('tab') ? tabs.find(x => x.id == el.dataset.id) : active; if (!t || t.prepared) return;
+    prepare(t); if (t.prepared) setTimeout(() => { if (t !== active || !$('#searchInput').value && document.activeElement !== $('#urlInput')) dropPrepared(t); }, 10000);
+  }, 50);
+});
+$('#marksBar').addEventListener('pointerdown', e => { if ((e.button === 1 || e.ctrlKey) && e.target.closest('[data-m]')) prepareSpare(); });
 function dropPrepared(t) { if (t && t.prepared && !t.live) { t.prepared = false; enqueue(() => invoke('tab_close', { id: t.id })); } }
 ['#searchInput', '#urlInput'].forEach(s => $(s).addEventListener('input', prepareTab));
 function ensureLive(t, st) {
@@ -1332,7 +1348,7 @@ if (REAL) {
   });
   TAURI.event.listen('find-state', e => onFindState(e.payload));
   TAURI.event.listen('shield-event', e => onShieldEvent(e.payload));
-  TAURI.event.listen('page-click', () => closePopups());
+  TAURI.event.listen('page-click', e => { if (e.payload) prepareSpare(); closePopups(); });
   TAURI.event.listen('shortcut', e => runShortcut(e.payload));
   TAURI.event.listen('ext-ask', e => { const [tab, what, id] = e.payload; if (what === 'remove') extRemove(id, '', tab); else extInstall(id, tab).catch(err => toast(String(err), true, 6000)); });
   TAURI.event.listen('open-url', e => openLink(active ? active.id : null, e.payload, false));   // Link aus einem anderen Programm

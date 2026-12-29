@@ -696,7 +696,7 @@ pub fn fp_script(sh: &Shields) -> String {
     let mut js = include_str!("fp.js").replace("__CRUST_FP_DEFAULT__", &mode.to_string());
     // Klick auf die Seite an die Oberflaeche melden, damit offene Popups schliessen (WebView2-Nachricht)
     js.push_str(
-        "\n;(()=>{try{if(window.top!==window)return;addEventListener('pointerdown',e=>{try{chrome.webview.postMessage(e.button===1?'crust-mid':'crust-click')}catch(e){}},true)}catch(e){}})();",
+        "\n;(()=>{try{if(window.top!==window)return;addEventListener('pointerdown',e=>{try{const a=e.target.closest&&e.target.closest('a[href]');chrome.webview.postMessage(e.button===1?(a?'crust-mid':'crust-click'):a&&e.button===0&&(e.ctrlKey||e.shiftKey||a.target==='_blank')?'crust-new':'crust-click')}catch(e){}},true)}catch(e){}})();",
     );
     js.push('\n');
     js.push_str(include_str!("store.js"));

@@ -66,8 +66,8 @@ fn attach_inner(pw: PlatformWebview, id: u32, sh: Arc<Shields>, app: AppHandle) 
                         if msg == "crust-mid" {
                             crate::page_win::MIDDLE_CLICK.store(crate::history::now_ms(), std::sync::atomic::Ordering::Relaxed);
                         }
-                        if msg == "crust-click" || msg == "crust-mid" {
-                            let _ = a_click.emit_to("ui", "page-click", ());
+                        if msg == "crust-click" || msg == "crust-mid" || msg == "crust-new" {
+                            let _ = a_click.emit_to("ui", "page-click", msg != "crust-click");
                         } else if let Some((what, ext)) = msg.strip_prefix("crust-ext-").and_then(|m| m.split_once(':')) {
                             // Nur Nachrichten der Chrome-Web-Store-Seite selbst annehmen
                             let mut sp = PWSTR::null();
